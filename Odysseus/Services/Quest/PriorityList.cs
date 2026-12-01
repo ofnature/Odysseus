@@ -172,7 +172,7 @@ public sealed class PriorityList
         if (world.PlayerLevel > 0 && listing.ClassJobLevel > world.PlayerLevel)
             return new PriorityEntry(id, listing.Name, PriorityStatus.LevelTooLow, $"needs level {listing.ClassJobLevel}");
         if (!world.HasPath(id))
-            return new PriorityEntry(id, listing.Name, PriorityStatus.NoPath, "no stored path — import or record");
+            return new PriorityEntry(id, listing.Name, PriorityStatus.NoPath, "no stored path — record one to run it");
         return new PriorityEntry(id, listing.Name, PriorityStatus.Ready, $"Lv {listing.ClassJobLevel}");
     }
 

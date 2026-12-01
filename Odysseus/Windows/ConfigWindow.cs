@@ -1,5 +1,4 @@
 using System;
-using System.IO;
 using System.Linq;
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
@@ -36,8 +35,6 @@ public sealed class ConfigWindow : OdysseusWindow
     private readonly Action _save;
     private readonly PluginPresence _presence;
     private readonly PathStore _pathStore;
-    private readonly string _defaultBundlePath;
-    private readonly string? _packTarget;
     private readonly PriorityList _priority;
     private readonly IPriorityWorld _priorityWorld;
     private readonly QuestCatalog _catalog;
@@ -45,18 +42,19 @@ public sealed class ConfigWindow : OdysseusWindow
     private readonly Func<int> _pendingSales;
 
     private ConfigSection _currentSection = ConfigSection.General;
-    private string _bundlePath;
-    private string _importStatus = string.Empty;
+    private string _pathsStatus = string.Empty;
     private string _prioritySearch = string.Empty;
 
     /// <summary>What the outside-runs quest window helper last did — set by the plugin.</summary>
     public Func<string> QuestWindowsStatus { get; set; } = () => "off";
 
+    /// <summary>The import and export controls: set by a dev build, absent from a release.</summary>
+    public Action? DrawPathImport { get; set; }
+
     /// <summary>How many quest targets the overlay drew last frame — set by the plugin.</summary>
     public Func<int> QuestTargetsDrawn { get; set; } = () => 0;
 
-    public ConfigWindow(OdysseusConfig config, Action save, PluginPresence presence, PathStore pathStore, string defaultBundlePath,
-        string? packTarget,
+    public ConfigWindow(OdysseusConfig config, Action save, PluginPresence presence, PathStore pathStore,
         PriorityList priority, IPriorityWorld priorityWorld, QuestCatalog catalog, Func<int> pendingSales)
         : base("Odysseus Settings##OdysseusConfig")
     {
@@ -64,9 +62,6 @@ public sealed class ConfigWindow : OdysseusWindow
         _save = save;
         _presence = presence;
         _pathStore = pathStore;
-        _defaultBundlePath = defaultBundlePath;
-        _packTarget = packTarget;
-        _bundlePath = defaultBundlePath;
         _priority = priority;
         _priorityWorld = priorityWorld;
         _catalog = catalog;
@@ -635,8 +630,8 @@ public sealed class ConfigWindow : OdysseusWindow
     {
         OdysseusTheme.SectionHeader("QUEST PATHS");
         ImGui.TextWrapped(
-            "Odysseus converts the quest paths already installed on this machine into its own format, " +
-            "once, and runs from the converted copy. Nothing is downloaded and nothing leaves this PC.");
+            "The quest paths come with Odysseus, so there is nothing to import. Paths you record or " +
+            "edit yourself are saved in the folder below.");
         ImGui.Spacing();
 
         var folder = _config.PathsDirectory;
@@ -650,13 +645,12 @@ public sealed class ConfigWindow : OdysseusWindow
         if (ImGui.Button("Apply##paths"))
         {
             _pathStore.Reload();
-            _importStatus = $"Reading {_pathStore.Directory}: {_pathStore.Count} quest paths. " +
+            _pathsStatus = $"Reading {_pathStore.Directory}: {_pathStore.Count} quest paths. " +
                             "A restart makes it stick for everything else that holds the store.";
         }
         OdysseusTheme.HelpMarker(
-            "Point every install at one folder and they share a single import — one machine, one " +
-            "import, four accounts. Nothing is redistributed: the paths are a conversion of " +
-            "Questionable's data, and moving your own copy between your own installs is yours to do.");
+            "Point every install at one folder and they share the paths saved there. Only paths of " +
+            "your own need it: the library that comes with Odysseus is already in every install.");
 
         var edits = _config.PathEditsDirectory;
         ImGui.SetNextItemWidth(-90f);
@@ -669,12 +663,12 @@ public sealed class ConfigWindow : OdysseusWindow
         if (ImGui.Button("Apply##edits"))
         {
             _pathStore.Reload();
-            _importStatus = $"Path edits now save to {_pathStore.SaveDirectory}; {_pathStore.FromFixes} hand fix(es) in use. " +
+            _pathsStatus = $"Path edits now save to {_pathStore.SaveDirectory}; {_pathStore.FromFixes} hand fix(es) in use. " +
                             "A plugin reload makes it stick for everything else that holds the store.";
         }
         OdysseusTheme.HelpMarker(
             "The central fixes folder. A quest fixed in the Path Editor is saved here, and every install pointed at " +
-            "the same folder runs that fix, over the shipped library and any import. On the dev machine point all " +
+            "the same folder runs that fix, over the shipped library and the paths folder. On the dev machine point all " +
             "characters at the repo's Odysseus\\Assets\\PathFixes: fixes there ship with the next release.");
 
         var shipped = _pathStore.FromPack;
@@ -686,89 +680,28 @@ public sealed class ConfigWindow : OdysseusWindow
                 : $"{_pathStore.Count} quest paths — {shipped} shipped with the build, {mine} of your own on top");
         if (ImGui.IsItemHovered() && shipped > 0)
             ImGui.SetTooltip(string.Join('\u000A',
-                "The library travels with the plugin, so every account has it without importing.",
+                "The library travels with the plugin, so every account has it.",
                 $"Anything in {_pathStore.Directory} is laid over the top and wins."));
         ImGui.SameLine();
         if (ImGui.SmallButton("Rescan"))
         {
             _pathStore.Reload();
-            _importStatus = $"Read the folder again: {_pathStore.Count} quest paths.";
+            _pathsStatus = $"Read the folder again: {_pathStore.Count} quest paths.";
         }
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip(string.Join('\u000A',
-                "The folder is read once when the plugin loads. Importing from another client,",
+                "The folder is read once when the plugin loads. A path saved from another client,",
                 "or on another character, leaves this one holding the old count — which reads",
                 "as \"no path\" on quests that have one. This looks again."));
         ImGui.Spacing();
 
-        ImGui.SetNextItemWidth(-1f);
-        ImGui.InputText("##bundle", ref _bundlePath, 512);
-        var exists = File.Exists(_bundlePath);
-        if (!exists)
-            ImGui.TextColored(OdysseusTheme.StatusYellow, "Bundle not found at that path.");
-        if (_bundlePath != _defaultBundlePath && ImGui.SmallButton("Use default location"))
-            _bundlePath = _defaultBundlePath;
-
-        ImGui.Spacing();
-        using (ImRaii.Disabled(!exists))
+        if (_pathsStatus.Length > 0)
         {
-            if (ImGui.Button("Import Main Scenario only"))
-                RunImport(folder => folder.Contains("/MSQ", StringComparison.OrdinalIgnoreCase));
-            ImGui.SameLine();
-            if (ImGui.Button("Import everything"))
-                RunImport(null);
-        }
-        OdysseusTheme.HelpMarker(
-            "MSQ only is ~1,000 quests and is all v1 runs. Everything is ~4,700; harmless, just more files.");
-
-        // Only where there is a source tree to write into — see PathPack.SourceAssetPath. This is
-        // how the library gets from one dev client to every account: pack it here, commit it, and
-        // the next build carries it.
-        if (_packTarget is not null)
-        {
+            ImGui.TextWrapped(_pathsStatus);
             ImGui.Spacing();
-            if (ImGui.Button("Export as one file"))
-            {
-                try
-                {
-                    _pathStore.Pack(_packTarget);
-                    var size = new FileInfo(_packTarget).Length / 1024d / 1024d;
-                    _importStatus = $"Packed {_pathStore.Count} paths into {_packTarget} ({size:F2} MB). " +
-                                    "Yours to carry between your own installs — it is not shipped.";
-                }
-                catch (Exception ex)
-                {
-                    _importStatus = $"Pack failed: {ex.Message}";
-                }
-            }
-            if (ImGui.IsItemHovered())
-                ImGui.SetTooltip(string.Join('\u000A',
-                    "Writes everything loaded here into the build's asset folder as one file.",
-                    "Shown only in a build running from its own source tree — an installed",
-                    "copy has nowhere to put it.",
-                    _packTarget));
         }
 
-        if (_importStatus.Length > 0)
-        {
-            ImGui.Spacing();
-            ImGui.TextWrapped(_importStatus);
-        }
-    }
-
-    private void RunImport(Func<string, bool>? filter)
-    {
-        try
-        {
-            var report = _pathStore.ImportBundle(_bundlePath, filter);
-            _importStatus = report.ToString();
-            if (report.Errors.Count > 0)
-                _importStatus += "\nFirst errors: " + string.Join("; ", report.Errors.GetRange(0, Math.Min(3, report.Errors.Count)));
-        }
-        catch (Exception ex)
-        {
-            _importStatus = $"Import failed: {ex.Message}";
-        }
+        DrawPathImport?.Invoke();
     }
 
     private void DrawWakeSection()

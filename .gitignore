@@ -14,3 +14,6 @@ obj/
 
 # Third-party source kept locally for study only — never built, never shipped. See NOTICE.md.
 reference/
+
+# Local notes and crash logs (these can hold personal details) — never published.
+/docs/

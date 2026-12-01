@@ -921,7 +921,7 @@ public sealed class QuestController
         var path = PathFor(next.Value);
         if (path is null)
         {
-            StopWith($"Next quest {next} has no stored path — import, then Start.");
+            StopWith($"Next quest {next} has no stored path — do it by hand or record one, then Start.");
             return;
         }
         _log($"Rolling on to {next} ({path.Name}).");

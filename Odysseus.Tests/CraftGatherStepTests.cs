@@ -889,7 +889,7 @@ public class CraftGatherStepTests
     public void A_step_left_Unknown_by_an_old_converter_asks_for_a_re_import_not_a_feature()
     {
         var stale = new QuestStep { Kind = StepKind.Unknown, KindName = "Craft", TerritoryId = 400 };
-        Assert.Contains("re-import", StepExecutor.WhyUnsupported(stale));
+        Assert.Contains(PathStore.StaleFix, StepExecutor.WhyUnsupported(stale));
         Assert.DoesNotContain("not implemented", StepExecutor.WhyUnsupported(stale));
 
         // A verb we genuinely cannot run still says so.

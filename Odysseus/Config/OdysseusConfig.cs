@@ -234,10 +234,8 @@ public sealed class OdysseusConfig : IPluginConfiguration, Services.Run.IRunPoli
     /// Where the quest paths live. Empty means the plugin's own config folder.
     ///
     /// <para>
-    /// Point several installs at one folder and they share a single import — which is the whole of
-    /// the multi-account problem, without anyone redistributing anyone's data. The paths are a
-    /// conversion of another project's work; moving your own copy between your own machines is
-    /// yours to do, and shipping it inside our download is not ours to do.
+    /// Point several installs at one folder and they share the paths saved there. Only paths of
+    /// your own need it: the converted library ships with every build (see NOTICE.md).
     /// </para>
     /// </summary>
     public string PathsDirectory { get; set; } = string.Empty;

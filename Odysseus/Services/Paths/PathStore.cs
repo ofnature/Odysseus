@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Threading.Tasks;
 
 namespace Odysseus.Services.Paths;
 
@@ -30,6 +32,16 @@ public sealed class PathStore
 
     /// <summary>The same shape without the indenting — the pack is read by machines only.</summary>
     internal static readonly JsonSerializerOptions PackJsonOptions = new(JsonOptions) { WriteIndented = false };
+
+    /// <summary>
+    /// What to do about a path an older converter wrote. Only a dev build can convert one again; a
+    /// release gets it in the library the next version ships.
+    /// </summary>
+#if DEBUG
+    public const string StaleFix = "re-import in Settings, then Export, so the next release carries it";
+#else
+    public const string StaleFix = "a newer version of Odysseus may carry an updated one";
+#endif
 
     private readonly string _directory;
     private readonly string? _packFile;
@@ -219,7 +231,7 @@ public sealed class PathStore
             }
             catch (Exception ex)
             {
-                _log?.Invoke($"Shipped path library unreadable ({ex.GetType().Name}: {ex.Message}) — falling back to imported paths.");
+                _log?.Invoke($"Shipped path library unreadable ({ex.GetType().Name}: {ex.Message}) — falling back to the paths in {_directory}.");
             }
         }
 
@@ -256,11 +268,19 @@ public sealed class PathStore
 
         var failed = 0;
         var superseded = 0;
-        foreach (var file in System.IO.Directory.EnumerateFiles(_directory, "*.json"))
+        var watch = Stopwatch.StartNew();
+        var cached = PathTextCache.Read(_directory);
+        var files = new DirectoryInfo(_directory).GetFiles("*.json");
+        var read = ReadTexts(files, cached);
+        // Only the reading is done side by side. Everything below takes the files one by one, in the
+        // folder's own order, so which path wins never depends on which file opened first.
+        for (var i = 0; i < files.Length; i++)
         {
             try
             {
-                var path = JsonSerializer.Deserialize<QuestPath>(File.ReadAllText(file), JsonOptions);
+                if (read[i].Error is { } error)
+                    throw error;
+                var path = JsonSerializer.Deserialize<QuestPath>(read[i].Entry!.Text, JsonOptions);
                 if (path is null || path.QuestId == 0) { failed++; continue; }
                 // A folder entry converted by an older build does not beat the shipped one for
                 // the same quest when the shipped one is current: a re-import would replace it
@@ -278,10 +298,53 @@ public sealed class PathStore
             catch (Exception ex)
             {
                 failed++;
-                if (failed <= 5) _log?.Invoke($"Path {Path.GetFileName(file)} unreadable: {ex.Message}");
+                if (failed <= 5) _log?.Invoke($"Path {files[i].Name} unreadable: {ex.Message}");
             }
         }
-        if (failed > 0) _log?.Invoke($"{failed} stored path(s) unreadable — re-import to repair.");
-        if (superseded > 0) _log?.Invoke($"{superseded} stored path(s) were converted by an older build and the shipped library is current — using the shipped copies; re-import to refresh your own.");
+        if (files.Length > 0)
+            _log?.Invoke($"Path folder read in {watch.Elapsed.TotalSeconds:0.0}s: {read.Count(r => r.Opened)} of {files.Length} file(s) opened, the rest from {PathTextCache.FileName}.");
+        var keep = read.Where((r, i) => r.Entry is not null && PathTextCache.CanHold(files[i])).Select(r => r.Entry!).ToList();
+        var changed = keep.Count != cached.Count
+            || keep.Any(e => !cached.TryGetValue(e.File, out var before) || !ReferenceEquals(before, e));
+        if (changed && PathTextCache.Write(_directory, keep) is { } problem)
+            _log?.Invoke($"{PathTextCache.FileName} could not be written ({problem}) — the next load opens those path files again.");
+        if (failed > 0) _log?.Invoke($"{failed} stored path(s) unreadable and skipped — the shipped copy is used where there is one.");
+        if (superseded > 0) _log?.Invoke($"{superseded} stored path(s) were converted by an older build and the shipped library is current — using the shipped copies. Nothing uses the old files.");
+    }
+
+    /// <summary>How many path files are opened at once. Measured on 4,096 never-read files: 21s one at
+    /// a time, 4.0s at eight, 2.8s at sixteen — and four clients may be starting together.</summary>
+    private const int OpenAtOnce = 8;
+
+    private readonly record struct FileText(PathTextCache.Entry? Entry, bool Opened, Exception? Error);
+
+    /// <summary>The text of each file, in the same order: from the cache while the folder listing says
+    /// the file has not changed, otherwise by opening it — see <see cref="PathTextCache"/>.</summary>
+    private static FileText[] ReadTexts(FileInfo[] files, Dictionary<string, PathTextCache.Entry> cached)
+    {
+        var read = new FileText[files.Length];
+        Parallel.For(0, files.Length, new ParallelOptions { MaxDegreeOfParallelism = OpenAtOnce }, i =>
+        {
+            try
+            {
+                var file = files[i];
+                if (cached.TryGetValue(file.Name, out var entry) && entry.Matches(file))
+                {
+                    read[i] = new FileText(entry, false, null);
+                    return;
+                }
+
+                // Size and time come from the listing, taken before the file is read: if it changes in
+                // between, the text is filed under the old ones, which will not match next time.
+                read[i] = new FileText(
+                    new PathTextCache.Entry(file.Name, file.Length, file.LastWriteTimeUtc.Ticks, File.ReadAllText(file.FullName)),
+                    true, null);
+            }
+            catch (Exception ex)
+            {
+                read[i] = new FileText(null, true, ex); // reported in its turn, with the others
+            }
+        });
+        return read;
     }
 }

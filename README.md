@@ -257,8 +257,14 @@ same shapes — see Demeter's README.
 
 ## Quest data
 
-Odysseus runs from its own path format. It converts the quest bundle from **your own installed copy
-of Questionable**, on your machine, at import time — see `/od config → Import`.
+Odysseus runs from its own path format, and the quest paths come with it: there is nothing to
+import. The library (`Assets/paths.pak`) is converted from an AGPL-licensed
+[Questionable](https://github.com/PunishXIV/Questionable), and ships under AGPL-3.0 with credit and
+terms in [`NOTICE.md`](NOTICE.md). Paths you record or edit yourself are used on top of it.
+
+Converting is a developer's job. **Import** and **Export as one file** are in Debug builds only:
+import the bundle, export the library, commit it, and the next release carries it. The converter's
+source is in this repository (`Services/Paths/QuestionableImporter.cs`).
 
 ### Quests with no path
 
@@ -269,9 +275,8 @@ else: a quest wanting an emote, an item, a duty or a dialogue answer stops and s
 derived path is never written to your library. Settings has the switch; the quest line says
 *(derived path)* while one is in use.
 
-**Nothing derived from that bundle is redistributed here.** No converted paths, no bundle, no
-extracted corpus is in this repository, and none ever will be. Paths recorded with Odysseus's own
-recorder are ours and ship freely.
+Questionable's own bundle is not in this repository or the download, only the converted library
+described in `NOTICE.md`. Paths recorded with Odysseus's own recorder are ours and ship freely.
 
 ---
 

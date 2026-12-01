@@ -938,7 +938,7 @@ public sealed class StepExecutor
     /// An <see cref="StepKind.Unknown"/> step whose kept name parses to something we <i>do</i>
     /// support was converted before we supported it: the path is stale, not the feature missing.
     /// Saying "Craft is not implemented yet" there sends you looking for a feature that is already
-    /// there, when the fix is a re-import.
+    /// there, when the fix is converting the path again.
     /// </para>
     /// </summary>
     public static string WhyUnsupported(QuestStep step)
@@ -948,7 +948,7 @@ public sealed class StepExecutor
             && Enum.TryParse<StepKind>(named, ignoreCase: false, out var parsed)
             && IsSupported(parsed))
             return $"this path was converted before {named} steps were supported — " +
-                   "re-import your paths from Settings, then Retry";
+                   PathStore.StaleFix;
         return $"step kind {step.KindName ?? step.Kind.ToString()} is not implemented yet";
     }
 

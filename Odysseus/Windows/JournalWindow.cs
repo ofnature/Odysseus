@@ -110,7 +110,7 @@ public sealed class JournalWindow : OdysseusWindow
                 $"{stale} converted path{(stale == 1 ? "" : "s")} predate{(stale == 1 ? "s" : "")} the current converter.");
             ImGui.SameLine();
             ImGui.TextColored(OdysseusTheme.TextSecondary,
-                "Re-import in Settings — until then they carry no crafts, purchases, classes or gathering.");
+                $"They may lack crafts, purchases, classes or gathering — {Services.Paths.PathStore.StaleFix}.");
             ImGui.Separator();
         }
 

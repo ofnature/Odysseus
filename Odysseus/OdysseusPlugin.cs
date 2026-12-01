@@ -265,10 +265,14 @@ public sealed class OdysseusPlugin : IDalamudPlugin
             () => _config.PublishFleetStatus);
 
         _configWindow = new ConfigWindow(_config, SaveConfig, _presence, _pathStore,
-            QuestionableImporter.DefaultBundlePath(PluginInterface.ConfigDirectory.Parent?.FullName ?? string.Empty),
-            Services.Paths.PathPack.SourceAssetPath(PluginInterface.AssemblyLocation.DirectoryName),
             _priority, _priorityWorld, _catalog,
             () => _rewardLedger.Pending.Sum(p => p.Quantity));
+#if DEBUG
+        // Importing and exporting are the developer's: a release ships what they produce instead.
+        _configWindow.DrawPathImport = new PathImportPanel(_pathStore,
+            QuestionableImporter.DefaultBundlePath(PluginInterface.ConfigDirectory.Parent?.FullName ?? string.Empty),
+            Services.Paths.PathPack.SourceAssetPath(PluginInterface.AssemblyLocation.DirectoryName)).Draw;
+#endif
         _configWindow.QuestWindowsStatus = () => QuestWindowsStatus;
         _configWindow.QuestTargetsDrawn = () => QuestTargetsDrawn;
         _pathEditorWindow = new PathEditorWindow(
