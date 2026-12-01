@@ -1,12 +1,23 @@
 # Changelog
 
 <!-- LATEST-START -->
+## v0.2.31 — 2026-11-30
+
+### Quest paths
+- Odysseus no longer takes 40 seconds or more to load on an install with thousands of imported path files. Opening a small file that has not been read for a while takes about 9 ms, and every one was opened on every load, even those the shipped library replaces. Their text is now kept together in one file (`paths.cache`, in the paths folder), and only new or changed path files are opened, up to eight at a time. The first load with this version still opens them all once. Which path a quest uses is unchanged, and the path files themselves are never changed
+- Importing is the developer's job now: the Import and Export controls are in Debug builds only. Every release already carries the whole converted library, so there is nothing to import. Messages that told you to import or re-import say something useful instead
+- The release is checked before it goes out: the tests fail if the shipped library has an unreadable line, a quest twice, too few paths, an empty path or one that needs converting again, if a shipped fix does not load, or if a release build has the import controls
+- The README said no converted paths were redistributed, which had not been true since v0.2.1. It now says what ships and under which terms, as NOTICE.md does
+
+### Chocobo
+- "Keep the chocobo out" feeds Gysahl Greens only while Odysseus is running something, not whenever the plugin is loaded
+
+<!-- LATEST-END -->
+
 ## v0.2.30 — 2026-11-26
 
 ### Deliveries
 - A game crash while a client's delivery window was opening (seen at Kai-Shirr) is addressed: the client's menu is answered once instead of on every frame it stays up, and the route is picked only once the delivery window is drawn and has settled, not the moment the game starts opening it
-
-<!-- LATEST-END -->
 
 ## v0.2.29 — 2026-11-21
 
