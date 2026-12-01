@@ -411,8 +411,8 @@ public sealed class ConfigWindow : OdysseusWindow
             _save();
         }
         OdysseusTheme.HelpMarker(
-            "Feeds it a Gysahl Green whenever the summon has under five minutes left, so it never " +
-            "vanishes mid-fight. Only in the field — never in a city or a duty, where a companion is " +
+            "While Odysseus is running something, feeds it a Gysahl Green whenever the summon has under " +
+            "five minutes left, so it never vanishes mid-fight. Only in the field — never in a city or a duty, where a companion is " +
             "refused and the green would be wasted — and nothing happens at all until \"My Little " +
             "Chocobo\" is done on this character.");
 

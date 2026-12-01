@@ -257,7 +257,7 @@ public sealed class OdysseusPlugin : IDalamudPlugin
             StopRequest = _stopRequest,
         };
 
-        _chocobo = new Services.Run.ChocoboKeeper(_world, () => _config.KeepChocoboOut, ChocoboUnlocked);
+        _chocobo = new Services.Run.ChocoboKeeper(_world, () => _config.KeepChocoboOut && BusyForOthers(), ChocoboUnlocked);
 
         _fleet = new FleetPublisher(
             new RelayIpc(PluginInterface, message => Warn(message)),
