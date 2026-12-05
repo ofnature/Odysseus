@@ -100,6 +100,19 @@ public sealed class QuestController
     public Func<ushort?>? StoryCurrent { get; set; }
 
     /// <summary>
+    /// Whether a quest is on the Main Scenario line. A run started on one is a story run and goes on
+    /// into the story; a run started on anything else (a Miner's class quests) runs the priority list
+    /// and stops when nothing on it is ready. Set by the plugin; null treats every run as a story run.
+    /// </summary>
+    public Func<ushort, bool>? IsMainScenario { get; set; }
+
+    /// <summary>
+    /// Why the priority list has nothing ready — its first unfinished entry and what it waits on — or
+    /// null when it holds nothing unfinished. For the stop line of a run that is not a story run.
+    /// </summary>
+    public Func<string?>? PriorityWaiting { get; set; }
+
+    /// <summary>
     /// Something to do at a quest boundary before the next quest is chosen — collecting a zone's
     /// aether currents. True while it is still doing it; the run waits, then rolls on. Set by the
     /// plugin; null does nothing.
@@ -118,6 +131,9 @@ public sealed class QuestController
 
     /// <summary>The running quest came from the priority list, not the story.</summary>
     private bool _runningPriority;
+
+    /// <summary>This run started on a story quest, so it goes on into the story.</summary>
+    private bool _storyRun = true;
 
     private ushort _questId;
     private DateTime _runStarted;
@@ -330,6 +346,7 @@ public sealed class QuestController
         HoldTurnIn = false;
         // Started by hand on a listed quest: treat it as the priority run it is.
         _runningPriority = PriorityNext?.Invoke() == questId;
+        _storyRun = IsMainScenario?.Invoke(questId) ?? true;
         var began = Begin(questId, path);
         // A fresh start, by hand or over IPC, supersedes a stop another plugin asked for earlier.
         if (began)
@@ -907,6 +924,17 @@ public sealed class QuestController
             _log($"Rolling on to priority quest {priority} ({priorityPath.Name}).");
             _runningPriority = true;
             Begin(priority, priorityPath);
+            return;
+        }
+
+        // A run that did not start on the story never wanders into it: with nothing on the list ready
+        // (the next class quest a few levels off), it stops and says what the list is waiting on.
+        if (!_storyRun)
+        {
+            var waiting = PriorityWaiting?.Invoke();
+            StopWith(waiting is null
+                ? $"Quest complete — nothing left on the priority list ({count} done in {elapsed:h\\:mm})."
+                : $"Quest complete — nothing on the priority list is ready: next is {waiting} ({count} done in {elapsed:h\\:mm}).");
             return;
         }
 

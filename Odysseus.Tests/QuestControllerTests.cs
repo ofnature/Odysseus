@@ -646,6 +646,33 @@ public class QuestControllerTests : IDisposable
     }
 
     /// <summary>
+    /// A run started on a Miner's class quest runs the list and stops when nothing on it is ready —
+    /// the next class quest a few levels off — instead of wandering into the story.
+    /// </summary>
+    [Fact]
+    public void A_run_started_off_the_story_stops_when_the_list_has_nothing_ready()
+    {
+        StoreTwoQuestChain(); // 1622 -> 1623 in the chain
+        _world.Spawned.Add(3);
+        _store.Save(new QuestPath { QuestId = 7000, Name = "Miner 1", Category = "x", Sequences = [new QuestSequence { Sequence = 0, Steps = [Interact(3)] }] });
+        _policy.ContinueToNextQuest = true;
+        var priority = (ushort?)7000;
+        _controller.PriorityNext = () => priority;
+        _controller.StoryCurrent = () => 1623;
+        _controller.IsMainScenario = id => id is 1622 or 1623;
+        _controller.PriorityWaiting = () => "Miner 2 (needs level 20)";
+
+        _controller.Start(7000);
+        Ticks(12);
+        priority = null;
+        _quests.Complete.Add(7000);
+        Ticks(6);
+        Assert.Equal(RunState.Idle, _controller.State);
+        Assert.NotEqual((ushort)1623, _controller.QuestId);
+        Assert.Contains("Miner 2 (needs level 20)", _controller.StatusLine);
+    }
+
+    /// <summary>
     /// Between quests the run waits on the boundary hook (collecting a zone's aether currents),
     /// then rolls on into the next quest as before.
     /// </summary>

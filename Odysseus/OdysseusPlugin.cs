@@ -223,6 +223,11 @@ public sealed class OdysseusPlugin : IDalamudPlugin
         _priorityWorld = new PriorityWorld(_quests, _pathStore, () => _world.PlayerLevel, _derived);
         _controller.PriorityNext = () => _priority.NextReady(_priorityWorld);
         _controller.StoryCurrent = () => _frontier.Current()?.QuestId;
+        _controller.IsMainScenario = IsStoryQuest;
+        _controller.PriorityWaiting = () => _priority.Entries(_priorityWorld)
+            .Where(e => e.Status != Services.Quest.PriorityStatus.Complete)
+            .Select(e => $"{e.Name} ({e.Detail})")
+            .FirstOrDefault();
         _controller.StopRequest = _stopRequest;
 
         // Reward sweep. The ledger measures across the hand-in — counted as the CompleteQuest step
@@ -668,10 +673,11 @@ public sealed class OdysseusPlugin : IDalamudPlugin
         // Current quests already in the journal, wherever they are: the story's own paths pick them up
         // as they pass the giver (City of Final Pleasures takes A Plankless Task and Village of Woe in
         // Kholusia) and never come back for them. Queued here, the priority list runs them — travel
-        // and all — before the story goes on.
+        // and all — before the story goes on. Never a story quest: the story does those in its own
+        // order, and a queued one would run ahead of everything else on the list (a Miner's class quests).
         var accepted = _quests.ReadAccepted().Select(q => q.QuestId).ToHashSet();
         foreach (var held in currents.Zones.SelectMany(z => z.Currents.Select(c => (Zone: z, Current: c)))
-                     .Where(x => x.Current.FromQuest && accepted.Contains(x.Current.QuestId)
+                     .Where(x => x.Current.FromQuest && accepted.Contains(x.Current.QuestId) && !IsStoryQuest(x.Current.QuestId)
                                  && !flight.IsUnlocked(x.Current.Id) && !_priority.Contains(x.Current.QuestId)
                                  && !SetAsideStill(x.Current.QuestId)))
         {
@@ -690,7 +696,8 @@ public sealed class OdysseusPlugin : IDalamudPlugin
         // queued as the story opens them.
         foreach (var current in missing.Where(c => c.FromQuest))
         {
-            if (_quests.IsComplete(current.QuestId) || _priority.Contains(current.QuestId) || SetAsideStill(current.QuestId))
+            if (_quests.IsComplete(current.QuestId) || _priority.Contains(current.QuestId) || SetAsideStill(current.QuestId)
+                || IsStoryQuest(current.QuestId))
                 continue;
             var plan = unlock.Plan(current.QuestId);
             if (plan.IsRunnable && plan.Steps.Count == 1 && _priority.Add(current.QuestId) && _autoQueuedCurrents.Add(current.QuestId))
@@ -703,6 +710,8 @@ public sealed class OdysseusPlugin : IDalamudPlugin
         Say($"{zone.Name}: collecting its loose aether currents before the next quest.");
         return _collector.Start(zone);
     }
+
+    private bool IsStoryQuest(ushort id) => _catalog.ById(id)?.IsMainScenario == true;
 
     /// <summary>
     /// The story's next step is in this zone, and no aetheryte in it is one this character can
