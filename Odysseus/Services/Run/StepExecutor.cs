@@ -579,6 +579,8 @@ public sealed class StepExecutor
     public Services.Gathering.IOwnGatherer? OwnGatherer { get; set; }
     private bool _ownGatherAsked;
     private bool _ownGatherDeclineSaid;
+    /// <summary>The Gather step is waiting for a timed node's window: the status line, empty otherwise.</summary>
+    private string _timedWaitNote = string.Empty;
     private DateTime _lastTeleportTry;
     private bool _dutyByHand;
     private string _byHandNote = string.Empty;
@@ -626,6 +628,7 @@ public sealed class StepExecutor
     {
         Phase.Instruction when _step?.Comment is { Length: > 0 } note => $"Instruction — {note} (press Skip when done)",
         Phase.DutyByHand when _byHandNote.Length > 0 => $"Waiting for you — {_byHandNote}",
+        Phase.Gather when _timedWaitNote.Length > 0 => _timedWaitNote,
         _ => _phase.ToString(),
     };
 
@@ -765,6 +768,7 @@ public sealed class StepExecutor
         _makeAsked = false;
         _ownGatherAsked = false;
         _ownGatherDeclineSaid = false;
+        _timedWaitNote = string.Empty;
         _craftAsked = 0;
         _craftHeldAtAsk = 0;
         _stepStart = _world.UtcNow;
@@ -4125,8 +4129,28 @@ public sealed class StepExecutor
         // GatherBuddy handoff needs the item hand-kept on an auto-gather list, which is the
         // failure it kept ending in. Bench modes (probe, dry-run) leave quest steps alone.
         var own = OwnGatherer;
-        if (own is not null && own.Enabled && !own.ProbeOnly && !own.DryRun
-            && (_ownGatherAsked || own.CanGather(outstanding.ItemId, step.TerritoryId)))
+        var ownOn = own is not null && own.Enabled && !own.ProbeOnly && !own.DryRun;
+        var canGather = ownOn && (_ownGatherAsked || own!.CanGather(outstanding.ItemId, step.TerritoryId));
+
+        // An item only a timed node yields is Demeter's too. Canyon of Regret's Darksteel Ore grows
+        // on an unspoiled node up at 1 AM Eorzea time; CanGather leaves timed nodes out, so it went
+        // to GatherBuddy and faulted on every Retry. Demeter says how long until the window: zero
+        // asks it now, anything else waits here for the window, the countdown on the status line.
+        var timedWait = ownOn && !canGather ? own!.WaitFor(outstanding.ItemId, _world.UtcNow) : null;
+        if (timedWait is { } wait && wait > TimeSpan.Zero)
+        {
+            var first = _timedWaitNote.Length == 0;
+            _timedWaitNote = $"Waiting for item {outstanding.ItemId}'s timed node — up in {wait:h\\:mm\\:ss}, then Demeter gathers it";
+            if (first)
+                _world.Log($"Item {outstanding.ItemId} grows only on a timed node, up in {wait:h\\:mm\\:ss} — waiting for it; Demeter gathers it then.");
+            _phaseStart = now;
+            return;
+        }
+        _timedWaitNote = string.Empty;
+        if (timedWait == TimeSpan.Zero)
+            canGather = true;
+
+        if (canGather && own is not null)
         {
             if (!_ownGatherAsked)
             {
@@ -4154,7 +4178,7 @@ public sealed class StepExecutor
 
         // Reached with the own gatherer on but declining: say which link is missing, once,
         // so the field explains itself instead of silently handing to GatherBuddy.
-        if (own is not null && own.Enabled && !own.ProbeOnly && !own.DryRun && !_ownGatherDeclineSaid)
+        if (ownOn && own is not null && !_ownGatherDeclineSaid)
         {
             _ownGatherDeclineSaid = true;
             _world.Log($"Own gathering declined: {own.WhyNot(outstanding.ItemId, step.TerritoryId)} — handing to GatherBuddy.");

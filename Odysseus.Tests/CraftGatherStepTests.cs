@@ -659,6 +659,9 @@ public class CraftGatherStepTests
         public bool Enabled { get; set; } = true;
         public bool CanGatherAnswer { get; set; } = true;
         public bool CanGather(uint itemId, uint territoryHint = 0) => Enabled && CanGatherAnswer;
+        /// <summary>For a timed-only item: the wait until its window, as Demeter answers it.</summary>
+        public TimeSpan? TimedWait { get; set; }
+        public TimeSpan? WaitFor(uint itemId, DateTime utc) => TimedWait;
         public string WhyNot(uint itemId, uint territoryHint = 0) => "test says no";
         public uint? ZoneOf(uint itemId) => null;
         public string Where(uint itemId) => "";
@@ -694,6 +697,30 @@ public class CraftGatherStepTests
 
         Assert.Equal(StepStatus.Done, Run(ex, world));
         Assert.Equal((Ore, 5), Assert.Single(own.Starts));
+        Assert.DoesNotContain("StartGather", world.Calls);
+    }
+
+    /// <summary>
+    /// Canyon of Regret: Darksteel Ore grows only on a timed node. Demeter takes it once the window
+    /// is up — the step waits for it rather than faulting on GatherBuddy.
+    /// </summary>
+    [Fact]
+    public void A_timed_only_item_waits_for_its_window_and_then_goes_to_Demeter()
+    {
+        var world = new FakeStepWorld { GathererReady = false };
+        var own = new FakeOwnGatherer { CanGatherAnswer = false, TimedWait = TimeSpan.FromMinutes(30) };
+        own.OnDone = () => world.Bag[Ore] = 3;
+        var ex = new StepExecutor(world) { OwnGatherer = own };
+        ex.Begin(Gather(new GatherTarget(Ore, 3)));
+
+        for (var i = 0; i < 20; i++) { ex.Tick(); world.Advance(0.5); }
+        Assert.Equal(StepStatus.Running, ex.Status);   // waiting, not faulted for want of GatherBuddy
+        Assert.Empty(own.Starts);
+        Assert.Contains("up in 0:30:00", ex.PhaseName);
+
+        own.TimedWait = TimeSpan.Zero;                  // the window opens
+        Assert.Equal(StepStatus.Done, Run(ex, world));
+        Assert.Equal((Ore, 3), Assert.Single(own.Starts));
         Assert.DoesNotContain("StartGather", world.Calls);
     }
 
