@@ -1,6 +1,16 @@
 # Changelog
 
 <!-- LATEST-START -->
+## v0.2.32 — 2026-12-05
+
+### Quest running
+- A run started on a quest outside the main story, such as a Miner's class quests, no longer goes on into the main story when nothing on the priority list is ready. It stops and says what the list is waiting on, for example the next class quest's level. A run started on the main story goes on as before
+
+### Aether currents
+- "Collect aether currents" no longer adds main-story quests to the priority list. A main-story run does them in order anyway, and one already in the journal ran ahead of everything else on the list, including class quests that were ready. A main-story quest it already added stays on the list until you remove it
+
+<!-- LATEST-END -->
+
 ## v0.2.31 — 2026-11-30
 
 ### Quest paths
@@ -11,8 +21,6 @@
 
 ### Chocobo
 - "Keep the chocobo out" feeds Gysahl Greens only while Odysseus is running something, not whenever the plugin is loaded
-
-<!-- LATEST-END -->
 
 ## v0.2.30 — 2026-11-26
 
