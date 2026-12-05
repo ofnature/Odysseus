@@ -666,6 +666,16 @@ public sealed class OdysseusPlugin : IDalamudPlugin
     {
         if (!_config.AutoAetherCurrents)
             return false;
+
+        // Currents are the story's errand. A run started off it (a Miner's class quests) gets none:
+        // nothing queued, nothing collected, and the current quests this setting queued come off the
+        // list — one in the journal ran ahead of the class quests, off to Lakeland after every turn-in.
+        if (!_controller.IsStoryRun)
+        {
+            foreach (var id in _autoQueuedCurrents.Where(_priority.Contains).ToList())
+                _priority.Remove(id);
+            return false;
+        }
         if (!_collector.IsFinished)
             return true;
 

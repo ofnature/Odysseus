@@ -663,6 +663,7 @@ public class QuestControllerTests : IDisposable
         _controller.PriorityWaiting = () => "Miner 2 (needs level 20)";
 
         _controller.Start(7000);
+        Assert.False(_controller.IsStoryRun);   // no aether current errands on this run either
         Ticks(12);
         priority = null;
         _quests.Complete.Add(7000);

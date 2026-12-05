@@ -135,6 +135,9 @@ public sealed class QuestController
     /// <summary>This run started on a story quest, so it goes on into the story.</summary>
     private bool _storyRun = true;
 
+    /// <summary>The run in hand started on a story quest (see <see cref="IsMainScenario"/>).</summary>
+    public bool IsStoryRun => _storyRun;
+
     private ushort _questId;
     private DateTime _runStarted;
     private int _questsThisRun;
