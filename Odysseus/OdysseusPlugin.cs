@@ -272,6 +272,7 @@ public sealed class OdysseusPlugin : IDalamudPlugin
         _configWindow = new ConfigWindow(_config, SaveConfig, _presence, _pathStore,
             _priority, _priorityWorld, _catalog,
             () => _rewardLedger.Pending.Sum(p => p.Quantity));
+        _configWindow.OpenLogFolder = OpenLogFolder;
 #if DEBUG
         // Importing and exporting are the developer's: a release ships what they produce instead.
         _configWindow.DrawPathImport = new PathImportPanel(_pathStore,
@@ -569,6 +570,22 @@ public sealed class OdysseusPlugin : IDalamudPlugin
         catch (Exception ex)
         {
             Log.Warning($"Own log file unavailable ({ex.GetType().Name}: {ex.Message}); Dalamud's log only.");
+        }
+    }
+
+    /// <summary>Explorer on the log's folder, the log selected (just the folder while there is none yet).</summary>
+    private void OpenLogFolder()
+    {
+        var folder = PluginInterface.ConfigDirectory.FullName;
+        var file = System.IO.Path.Combine(folder, "odysseus.log");
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe",
+                File.Exists(file) ? $"/select,\"{file}\"" : $"\"{folder}\"") { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            Warn($"Could not open the log folder ({ex.GetType().Name}: {ex.Message}) — it is {folder}.");
         }
     }
 

@@ -54,6 +54,9 @@ public sealed class ConfigWindow : OdysseusWindow
     /// <summary>How many quest targets the overlay drew last frame — set by the plugin.</summary>
     public Func<int> QuestTargetsDrawn { get; set; } = () => 0;
 
+    /// <summary>Opens Explorer on odysseus.log, for sending it with a report. Set by the plugin.</summary>
+    public Action? OpenLogFolder { get; set; }
+
     public ConfigWindow(OdysseusConfig config, Action save, PluginPresence presence, PathStore pathStore,
         PriorityList priority, IPriorityWorld priorityWorld, QuestCatalog catalog, Func<int> pendingSales)
         : base("Odysseus Settings##OdysseusConfig")
@@ -843,5 +846,10 @@ public sealed class ConfigWindow : OdysseusWindow
             _save();
         }
         OdysseusTheme.HelpMarker("Verbose step logging and the debug window (/odysseus debug).");
+
+        if (OpenLogFolder is { } openLog && ImGui.Button("Open log folder"))
+            openLog();
+        OdysseusTheme.HelpMarker("Opens the folder with odysseus.log selected — what Odysseus did and why, " +
+                                 "the file to send with a report of something going wrong.");
     }
 }
