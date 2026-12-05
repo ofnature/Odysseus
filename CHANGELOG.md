@@ -1,12 +1,20 @@
 # Changelog
 
 <!-- LATEST-START -->
+## v0.2.34 — 2026-12-05
+
+### Aether currents
+- "Collect aether currents" runs only during a run that started on the main story. A run of a Miner's class quests went to Lakeland after every turn-in for two side quests in the journal that reward currents. Now it adds no current quests, collects no currents, and removes the current quests it added earlier
+
+### Gathering
+- A quest item that grows only on a timed node goes to Demeter, not GatherBuddy. Canyon of Regret's Darksteel Ore faulted on every Retry without GatherBuddy. Now Demeter gathers it while the node is up, and otherwise the step waits for the node with a countdown on the status line
+
+<!-- LATEST-END -->
+
 ## v0.2.33 — 2026-12-05
 
 ### Settings
 - An "Open log folder" button in Settings → Debug opens Explorer with odysseus.log selected, so it can be sent with a report of something going wrong
-
-<!-- LATEST-END -->
 
 ## v0.2.32 — 2026-12-05
 
