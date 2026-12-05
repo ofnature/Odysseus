@@ -1,6 +1,13 @@
 # Changelog
 
 <!-- LATEST-START -->
+## v0.2.33 — 2026-12-05
+
+### Settings
+- An "Open log folder" button in Settings → Debug opens Explorer with odysseus.log selected, so it can be sent with a report of something going wrong
+
+<!-- LATEST-END -->
+
 ## v0.2.32 — 2026-12-05
 
 ### Quest running
@@ -8,8 +15,6 @@
 
 ### Aether currents
 - "Collect aether currents" no longer adds main-story quests to the priority list. A main-story run does them in order anyway, and one already in the journal ran ahead of everything else on the list, including class quests that were ready. A main-story quest it already added stays on the list until you remove it
-
-<!-- LATEST-END -->
 
 ## v0.2.31 — 2026-11-30
 
