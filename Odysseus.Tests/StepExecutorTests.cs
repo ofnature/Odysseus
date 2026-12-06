@@ -391,6 +391,45 @@ public class StepExecutorTests
     }
 
     [Fact]
+    public void On_foot_a_floor_above_the_npc_walks_down_to_it_before_interacting()
+    {
+        // The Forgotten Knight's mining NPC: the stairs above him read as arrived 4.5y off, and
+        // every press from the steps did nothing.
+        var world = new FakeStepWorld { TerritoryId = 418, PathWaypointCount = 5 };
+        world.PlayerPosition = new Vector3(85, 19, 38);       // on the steps, four yalms up
+        world.Spawned.Add(1013230);
+        world.Positions[1013230] = new Vector3(85, 15, 40.7f);
+        var ex = new StepExecutor(world);
+        ex.Begin(new QuestStep { Kind = StepKind.CompleteQuest, KindName = "CompleteQuest", DataId = 1013230, TerritoryId = 418, Position = new Vector3(85, 15, 40.7f) });
+        for (var i = 0; i < 6; i++) { ex.Tick(); world.Advance(0.5); }
+
+        Assert.Contains(world.Calls, c => c.StartsWith("MoveDirect 85,15,41"));
+        Assert.DoesNotContain("Interact 1013230", world.Calls);
+
+        world.PlayerPosition = new Vector3(85, 15, 39);       // down on his floor
+        world.IsMoving = false;
+        for (var i = 0; i < 6 && !world.Calls.Contains("Interact 1013230"); i++) { ex.Tick(); world.Advance(0.5); }
+        Assert.Contains("Interact 1013230", world.Calls);
+    }
+
+    [Fact]
+    public void A_walk_down_that_stalls_takes_the_arrival_as_before()
+    {
+        var world = new FakeStepWorld { TerritoryId = 418, PathWaypointCount = 5 };
+        world.PlayerPosition = new Vector3(85, 19, 38);
+        world.Spawned.Add(1013230);
+        world.Positions[1013230] = new Vector3(85, 15, 40.7f);
+        var ex = new StepExecutor(world);
+        ex.Begin(new QuestStep { Kind = StepKind.CompleteQuest, KindName = "CompleteQuest", DataId = 1013230, TerritoryId = 418, Position = new Vector3(85, 15, 40.7f) });
+        ex.Tick(); world.Advance(0.5);
+        world.IsMoving = false;                               // a railing in the way
+        for (var i = 0; i < 10 && !world.Calls.Contains("Interact 1013230"); i++) { ex.Tick(); world.Advance(0.5); }
+
+        Assert.Single(world.Calls, c => c.StartsWith("MoveDirect"));
+        Assert.Contains("Interact 1013230", world.Calls);
+    }
+
+    [Fact]
     public void An_interact_reached_mounted_lands_and_dismounts_before_it_acts()
     {
         // "Pin to the floor": the flight ends hovering eight yalms over the succulent. That is

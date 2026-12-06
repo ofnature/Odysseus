@@ -139,6 +139,8 @@ public sealed class StepExecutor
 
     /// <summary>How far above an object a flight may end and still count as arrived — the dismount descends the rest.</summary>
     private const float HoverAboveObject = 10f;
+    /// <summary>On foot, higher than this above the object is the floor above it.</summary>
+    private const float OnFootAboveObject = 2.5f;
 
     /// <summary>
     /// A window that needs the dialogue machinery is up: for an accept or turn-in, any of the
@@ -441,6 +443,8 @@ public sealed class StepExecutor
     private bool _detourNudged;
     private Vector3? _offMeshSnap;
     private bool _offMeshNudged;
+    /// <summary>Arrived a floor above the step's object on foot, and sent walking straight down to it; one go.</summary>
+    private bool _floorNudged;
     private bool _footingTaken;
     private bool _meshRebuilt;
     private readonly Func<bool> _acceptOvercap;
@@ -2729,6 +2733,26 @@ public sealed class StepExecutor
             var above = _world.PlayerPosition.Y - objectAt.Y;
             arrived = Vector3.Distance(flat, _world.PlayerPosition) <= InteractReach
                       && above >= -2f && above <= HoverAboveObject;
+        }
+        // On foot, though, above is a different floor: only the air has a way down. The stairs
+        // over the Forgotten Knight's mining NPC (Sellspade, The Same Vein and the rest) read as
+        // there 4.5y off, a floor up, and every interact from the steps did nothing. Walk
+        // straight at the object first; if that walk stalls, take the arrival as before and let
+        // the interact phase's own retries have it.
+        if (arrived && detour is null && !_world.IsInFlight && !_world.IsMounted && IsObjectStep(step.Kind) && step.DataId is { } below
+            && (_world.PositionOfDataId(below) ?? target) is var floor
+            && _world.PlayerPosition.Y - floor.Y > OnFootAboveObject)
+        {
+            if (!_floorNudged)
+            {
+                _floorNudged = true;
+                _lastMoveIssue = now;
+                _world.Log($"{_world.PlayerPosition.Y - floor.Y:F0}y above {below} on foot — walking down to it directly.");
+                _world.MoveDirectTo(floor, false);
+                return;
+            }
+            if (_world.IsMoving)
+                return;
         }
         if (arrived)
         {
@@ -5429,6 +5453,7 @@ public sealed class StepExecutor
             _stallJumps = 0;
             _offMeshSnap = null;
             _offMeshNudged = false;
+            _floorNudged = false;
             _footingTaken = false;
             _meshRebuilt = false;
         }
