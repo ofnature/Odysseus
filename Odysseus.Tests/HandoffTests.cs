@@ -461,6 +461,66 @@ public class HandoffTests
         Assert.Equal(StepStatus.Done, ex.Status);
     }
 
+    /// <summary>Breaking New Ground (2080): off the ledge in the Foundation, down to the NPC on the floor below.</summary>
+    [Fact]
+    public void A_jump_with_a_landing_runs_off_the_edge_at_it_and_finishes_on_its_floor()
+    {
+        var w = new FakeStepWorld { PlayerPosition = new Vector3(84, 24, 30) };
+        var ex = new StepExecutor(w);
+        var step = Step(StepKind.Jump);
+        step.Position = w.PlayerPosition;
+        step.JumpDestination = new JumpTarget(new Vector3(85, 15, 39), null, null, false);
+        ex.Begin(step);
+        Ticks(ex, w, 4);
+
+        Assert.Contains("MoveDirect 85,15,39 fly=False", w.Calls);
+        Assert.Single(w.Calls, c => c == "Chat /generalaction Jump");
+        Assert.Equal(StepStatus.Running, ex.Status); // still on its way
+
+        w.PlayerPosition = new Vector3(85, 15.2f, 36); // down, a few yalms short of the mark
+        w.IsMoving = false;
+        Ticks(ex, w, 4);
+
+        Assert.Equal(StepStatus.Done, ex.Status);
+        Assert.Single(w.Calls, c => c == "Chat /generalaction Jump");
+    }
+
+    [Fact]
+    public void A_jump_that_comes_down_on_the_wrong_floor_stops_and_says_so()
+    {
+        var w = new FakeStepWorld { PlayerPosition = new Vector3(84, 24, 30) };
+        var ex = new StepExecutor(w);
+        var step = Step(StepKind.Jump);
+        step.Position = w.PlayerPosition;
+        step.JumpDestination = new JumpTarget(new Vector3(85, 15, 39), null, null, false);
+        ex.Begin(step);
+        Ticks(ex, w, 4);
+        w.IsMoving = false; // never left the ledge
+        Ticks(ex, w, 4);
+
+        Assert.Equal(StepStatus.Failed, ex.Status);
+        Assert.Contains("came down at", ex.FailReason);
+    }
+
+    [Fact]
+    public void A_climb_keeps_jumping_until_it_is_up_there()
+    {
+        var w = new FakeStepWorld { PlayerPosition = new Vector3(0, 0, 0) };
+        var ex = new StepExecutor(w);
+        var step = Step(StepKind.Jump);
+        step.JumpDestination = new JumpTarget(new Vector3(0, 3, 2), null, 0.5f, true);
+        ex.Begin(step);
+        Ticks(ex, w, 8);
+        w.IsMoving = false;
+        Ticks(ex, w, 4);
+        Assert.True(w.Calls.Count(c => c == "Chat /generalaction Jump") >= 2);
+        Assert.Equal(StepStatus.Running, ex.Status);
+
+        w.PlayerPosition = new Vector3(0.5f, 3, 1);
+        Ticks(ex, w, 2);
+        Assert.Equal(StepStatus.Done, ex.Status);
+    }
+
     [Fact]
     public void UseItem_targets_uses_and_waits_out_any_dialogue()
     {

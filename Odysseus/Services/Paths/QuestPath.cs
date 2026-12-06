@@ -97,6 +97,15 @@ public enum CombatItemCondition
 /// </summary>
 public sealed record CombatItemUse(uint ItemId, CombatItemCondition Condition, int Value);
 
+/// <summary>
+/// Where a Jump step lands: Questionable's <c>JumpDestination</c>. The step's own position is the
+/// take-off; this is the far side — the floor below a ledge, the top of a crate. Dropped by the
+/// converter until 2026-12-05, so every one of the 162 jumps in the bundle hopped in place at the
+/// edge and the next step could not path to an NPC on the floor below (Breaking New Ground, 2080).
+/// <see cref="Repeated"/> is a climb: keep jumping until up there.
+/// </summary>
+public sealed record JumpTarget(Vector3 Position, float? StopDistance, float? DelaySeconds, bool Repeated);
+
 /// <summary>A dialogue answer the step needs. Prompts and answers are the game's own text keys, never display text.</summary>
 public sealed record DialogueChoice(string Type, string? Prompt, string? Answer, bool? Yes);
 
@@ -288,6 +297,8 @@ public sealed class QuestStep
     /// <see cref="ItemId"/>.
     /// </summary>
     public List<GatherTarget>? GatherItems { get; set; }
+    /// <summary>For <see cref="StepKind.Jump"/>: where the jump lands. Null in paths converted before format 8.</summary>
+    public JumpTarget? JumpDestination { get; set; }
     /// <summary>
     /// For <see cref="StepKind.SwitchClass"/>: the class as the data names it ("Fisher",
     /// "Blue Mage"), or one of the three symbolic values <c>ConfiguredCombatJob</c>,
@@ -383,7 +394,12 @@ public sealed class QuestPath
     /// name an attune step had nothing to go to and finished in a frame — the Doman Enclave was never
     /// attuned, and its teleport was refused a quest later.
     /// </para>
-    public const int CurrentFormatVersion = 7;
+    ///
+    /// <para>
+    /// 7 → 8 (2026-12-05): <c>JumpDestination</c> on Jump steps. Without it a jump was a hop in
+    /// place at the take-off point, never over the edge.
+    /// </para>
+    public const int CurrentFormatVersion = 8;
 
     public int FormatVersion { get; set; } = CurrentFormatVersion;
     public ushort QuestId { get; set; }
@@ -454,7 +470,7 @@ public sealed class QuestPath
             {
                 if (step.Kind is StepKind.Craft or StepKind.Gather or StepKind.Fish
                     or StepKind.PurchaseItem or StepKind.SwitchClass or StepKind.Combat
-                    or StepKind.AttuneAetheryte or StepKind.AttuneAethernetShard)
+                    or StepKind.AttuneAetheryte or StepKind.AttuneAethernetShard or StepKind.Jump)
                     return true;
                 if (step.Kind == StepKind.Unknown && step.KindName is { Length: > 0 } named
                     && Enum.TryParse<StepKind>(named, ignoreCase: false, out _))

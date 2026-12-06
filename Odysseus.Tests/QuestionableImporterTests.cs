@@ -137,4 +137,28 @@ public class QuestionableImporterTests
         Assert.All(paths, p => Assert.True(p.IsMainScenario));
         Assert.Contains(paths, p => p.QuestId == 1622 && p.Name == "Mogwin's Trial");
     }
+
+    [Fact]
+    public void A_jump_keeps_where_it_lands()
+    {
+        const string json = """
+            {"QuestSequence":[{"Sequence":255,"Steps":[
+              {"Position":{"X":84.3,"Y":24,"Z":29.7},"TerritoryId":418,"InteractionType":"Jump",
+               "JumpDestination":{"Position":{"X":85.4,"Y":15,"Z":39.3},"TerritoryId":418}},
+              {"Position":{"X":1,"Y":2,"Z":3},"TerritoryId":418,"InteractionType":"Jump",
+               "JumpDestination":{"Position":{"X":1,"Y":5,"Z":4},"StopDistance":0.5,"DelaySeconds":0.25,"Type":"RepeatedJumps"}}]}]}
+            """;
+        var path = QuestionableImporter.Parse("2080_Breaking New Ground.json", "QuestPaths/x", json, out _)!;
+        var steps = path.Sequences[0].Steps;
+
+        Assert.Equal(new JumpTarget(new System.Numerics.Vector3(85.4f, 15, 39.3f), null, null, false), steps[0].JumpDestination);
+        Assert.Equal(new JumpTarget(new System.Numerics.Vector3(1, 5, 4), 0.5f, 0.25f, true), steps[1].JumpDestination);
+
+        using var pack = new MemoryStream();
+        PathPack.Write(pack, [path]);
+        pack.Position = 0;
+        var back = PathPack.Read(pack).Single().Sequences[0].Steps;
+        Assert.Equal(steps[0].JumpDestination, back[0].JumpDestination);
+        Assert.Equal(steps[1].JumpDestination, back[1].JumpDestination);
+    }
 }

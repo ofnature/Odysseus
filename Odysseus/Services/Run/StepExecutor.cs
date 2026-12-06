@@ -65,6 +65,8 @@ public sealed class StepExecutor
         DutyRun,
         /// <summary>Emote / jump / item: fired, brief settle.</summary>
         ActionSettle,
+        /// <summary>Running off the take-off point at the step's landing spot, jumping on the way.</summary>
+        Jump,
         /// <summary>Off the mount before doing something that needs both feet on the ground.</summary>
         Dismount,
         /// <summary>Use a quest item on a target, and try again if the game refuses.</summary>
@@ -581,6 +583,8 @@ public sealed class StepExecutor
     private bool _ownGatherDeclineSaid;
     /// <summary>The Gather step is waiting for a timed node's window: the status line, empty otherwise.</summary>
     private string _timedWaitNote = string.Empty;
+    private DateTime _nextJumpAt;
+    private int _jumps;
     private DateTime _lastTeleportTry;
     private bool _dutyByHand;
     private string _byHandNote = string.Empty;
@@ -1413,6 +1417,10 @@ public sealed class StepExecutor
                     Fail($"duty did not finish in {DutyMax.TotalMinutes:F0} min");
                 break;
 
+            case Phase.Jump:
+                TickJump(step, now);
+                break;
+
             case Phase.ActionSettle:
                 if (step.Kind == StepKind.EquipRecommended)
                 {
@@ -1904,6 +1912,69 @@ public sealed class StepExecutor
             Fail($"{what} did not finish in {TravelMax.TotalSeconds:F0}s");
     }
 
+    /// <summary>Longest a jump may take from take-off to landing before the step gives up.</summary>
+    private static readonly TimeSpan JumpTimeout = TimeSpan.FromSeconds(15);
+    /// <summary>A climb is this many jumps at most.</summary>
+    private const int MaxJumps = 50;
+    /// <summary>Within this height of the landing is on its floor: the next step paths from there.</summary>
+    private const float JumpFloorTolerance = 1.5f;
+
+    private static TimeSpan JumpDelay(JumpTarget landing) => TimeSpan.FromSeconds(landing.DelaySeconds ?? 0.5f);
+
+    private bool Landed(JumpTarget landing)
+    {
+        var at = _world.PlayerPosition;
+        if (Vector3.Distance(at, landing.Position) <= (landing.StopDistance ?? 1f))
+            return true;
+        // A climb is done once up there, wherever on top it came down.
+        return landing.Repeated && at.Y >= landing.Position.Y - 0.5f;
+    }
+
+    /// <summary>
+    /// Off the edge. One jump on the way for a drop or a gap; a climb jumps again each time it
+    /// comes down short. Done once the character stands on the landing's floor and has stopped.
+    /// </summary>
+    private void TickJump(QuestStep step, DateTime now)
+    {
+        var landing = step.JumpDestination!;
+        if (_world.IsJumping)
+            return;
+        if (Landed(landing))
+        {
+            _world.StopMoving();
+            Enter(Phase.Finish);
+            return;
+        }
+        var onItsFloor = MathF.Abs(_world.PlayerPosition.Y - landing.Position.Y) <= JumpFloorTolerance;
+        if (_jumps > 0 && !_world.IsMoving)
+        {
+            if (onItsFloor)
+            {
+                Enter(Phase.Finish);
+                return;
+            }
+            if (!landing.Repeated)
+            {
+                Fail($"the jump to {Fmt(landing.Position)} came down at {Fmt(_world.PlayerPosition)} — jump it yourself, then Retry");
+                return;
+            }
+            _world.MoveDirectTo(landing.Position, false);
+        }
+        if (now >= _nextJumpAt && (_jumps == 0 || landing.Repeated))
+        {
+            if (_jumps >= MaxJumps)
+            {
+                Fail($"jumped {MaxJumps} times and never got up to {Fmt(landing.Position)} — climb it yourself, then Retry");
+                return;
+            }
+            _world.SendChatCommand("/generalaction Jump");
+            _jumps++;
+            _nextJumpAt = now + JumpDelay(landing) * (landing.Repeated ? 2 : 1);
+        }
+        if (now - _phaseStart > JumpTimeout && !landing.Repeated)
+            Fail($"the jump to {Fmt(landing.Position)} never landed — jump it yourself, then Retry");
+    }
+
     private Phase NextAfterArrival(QuestStep step)
     {
         // "Land", and every step whose business is an object: the approach ends mounted — often
@@ -2048,6 +2119,15 @@ public sealed class StepExecutor
                     _world.TryTargetDataId(emoteTarget);
                 _world.SendChatCommand(EmoteCommand(step.Emote));
                 return Phase.ActionSettle;
+
+            case StepKind.Jump when step.JumpDestination is { } landing:
+                if (Landed(landing))
+                    return Phase.Finish;
+                // Straight at it: the mesh has no edge to step off, which is the whole point of the jump.
+                _world.MoveDirectTo(landing.Position, false);
+                _nextJumpAt = _world.UtcNow + JumpDelay(landing);
+                _jumps = 0;
+                return Phase.Jump;
 
             case StepKind.Jump:
                 _world.SendChatCommand("/generalaction Jump");

@@ -220,6 +220,12 @@ public static class QuestionableImporter
         if (e.TryGetProperty("ChatMessage", out var chat) && chat.ValueKind == JsonValueKind.Object)
             step.ChatMessageKey = Str(chat, "Key");
 
+        if (e.TryGetProperty("JumpDestination", out var jump) && jump.ValueKind == JsonValueKind.Object
+            && jump.TryGetProperty("Position", out var land) && land.ValueKind == JsonValueKind.Object)
+            step.JumpDestination = new JumpTarget(
+                new Vector3(F32(land, "X") ?? 0, F32(land, "Y") ?? 0, F32(land, "Z") ?? 0),
+                F32(jump, "StopDistance"), F32(jump, "DelaySeconds"), Str(jump, "Type") == "RepeatedJumps");
+
         step.ActionName = Str(e, "Action");
         step.GroundTarget = Bool(e, "GroundTarget") ?? false;
         step.Land = Bool(e, "Land") ?? false;
