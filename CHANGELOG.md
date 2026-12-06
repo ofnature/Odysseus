@@ -1,12 +1,17 @@
 # Changelog
 
 <!-- LATEST-START -->
+## v0.2.38 — 2026-12-05
+
+### Travel
+- A quest step that names only an aethernet hop now teleports to that city first when the character is outside it. Sap for Smiles hands in at the Botanists' Guild by a hop from the Gridania Aetheryte Plaza. After Demeter gathered out in the Shroud, Odysseus asked for that hop from there and the run faulted. This broke in v0.2.36, which stopped travelling to the gathering zone before Demeter takes over, so a class quest's turn-in could start outside the city
+
+<!-- LATEST-END -->
+
 ## v0.2.37 — 2026-12-05
 
 ### Quest running
 - On foot, Odysseus no longer stops on the floor above an NPC it is walking to. It stopped on the stairs over the Miner NPC at the Forgotten Knight in Ishgard, within reach on the map but a floor up, and the game ignored every interaction from there. Now it walks straight down to the NPC first, and only takes the old stopping point if that walk gets stuck. Flying and mounted arrivals are unchanged
-
-<!-- LATEST-END -->
 
 ## v0.2.36 — 2026-12-05
 
