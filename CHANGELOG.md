@@ -1,6 +1,14 @@
 # Changelog
 
 <!-- LATEST-START -->
+## v0.2.35 — 2026-12-05
+
+### Quest paths
+- A jump in a quest path now goes over the edge to where the path says it lands. Before, the character jumped on the spot at the take-off point. Breaking New Ground got stuck on the ledge above its turn-in NPC in the Foundation, and 74 other quests have jumps like it
+- Canyon of Regret no longer walks to the Sapphire Avenue market board and waits there before the Darksteel Ore. Odysseus cannot buy from the market board, and a free trial account cannot use it. The quest goes straight from the Miners' Guild to gathering the ore, or skips that step if the ore is already in the bags
+
+<!-- LATEST-END -->
+
 ## v0.2.34 — 2026-12-05
 
 ### Aether currents
@@ -8,8 +16,6 @@
 
 ### Gathering
 - A quest item that grows only on a timed node goes to Demeter, not GatherBuddy. Canyon of Regret's Darksteel Ore faulted on every Retry without GatherBuddy. Now Demeter gathers it while the node is up, and otherwise the step waits for the node with a countdown on the status line
-
-<!-- LATEST-END -->
 
 ## v0.2.33 — 2026-12-05
 
