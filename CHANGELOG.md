@@ -1,13 +1,18 @@
 # Changelog
 
 <!-- LATEST-START -->
+## v0.2.36 — 2026-12-05
+
+### Gathering
+- A quest's gathering step that Demeter takes no longer travels to the zone the quest data names first. Demeter goes to its own node, so that trip was wasted: Digging Deeper teleported to Tailfeather, then Demeter teleported straight back to the Hinterlands, where its Hardsilver Ore node is and where the character already was. A step that goes to GatherBuddy still travels as before
+
+<!-- LATEST-END -->
+
 ## v0.2.35 — 2026-12-05
 
 ### Quest paths
 - A jump in a quest path now goes over the edge to where the path says it lands. Before, the character jumped on the spot at the take-off point. Breaking New Ground got stuck on the ledge above its turn-in NPC in the Foundation, and 74 other quests have jumps like it
 - Canyon of Regret no longer walks to the Sapphire Avenue market board and waits there before the Darksteel Ore. Odysseus cannot buy from the market board, and a free trial account cannot use it. The quest goes straight from the Miners' Guild to gathering the ore, or skips that step if the ore is already in the bags
-
-<!-- LATEST-END -->
 
 ## v0.2.34 — 2026-12-05
 
