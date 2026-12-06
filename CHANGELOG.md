@@ -1,12 +1,17 @@
 # Changelog
 
 <!-- LATEST-START -->
+## v0.2.37 — 2026-12-05
+
+### Quest running
+- On foot, Odysseus no longer stops on the floor above an NPC it is walking to. It stopped on the stairs over the Miner NPC at the Forgotten Knight in Ishgard, within reach on the map but a floor up, and the game ignored every interaction from there. Now it walks straight down to the NPC first, and only takes the old stopping point if that walk gets stuck. Flying and mounted arrivals are unchanged
+
+<!-- LATEST-END -->
+
 ## v0.2.36 — 2026-12-05
 
 ### Gathering
 - A quest's gathering step that Demeter takes no longer travels to the zone the quest data names first. Demeter goes to its own node, so that trip was wasted: Digging Deeper teleported to Tailfeather, then Demeter teleported straight back to the Hinterlands, where its Hardsilver Ore node is and where the character already was. A step that goes to GatherBuddy still travels as before
-
-<!-- LATEST-END -->
 
 ## v0.2.35 — 2026-12-05
 
