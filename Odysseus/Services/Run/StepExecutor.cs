@@ -1718,8 +1718,24 @@ public sealed class StepExecutor
         // to the Gladiators' Guild for a quest in the Goldsmiths'. Reaching here with a hop named
         // means the step's own teleport was skipped because its condition says we are already in
         // the right city, so the hop is usable as written.
-        if (step.AethernetShortcut is { Length: 2 })
+        // Or the step names no teleport at all, because the path's author was already in the city —
+        // Sap for Smiles (4) hands in from the Aetheryte Plaza to the Botanists' Guild. A gather
+        // Demeter took out into the Shroud leaves us outside it, and a hop asked from there goes
+        // nowhere. Teleport to the hop's city first; the named hop follows from there.
+        if (step.AethernetShortcut is { Length: 2 } named)
+        {
+            var hopFrom = _world.AethernetTerritoryOf(named[0]);
+            if (hopFrom is { } city && _world.TerritoryId != city
+                && _world.TerritoryId != _world.AethernetTerritoryOf(named[1])
+                && _world.RouteTo(city, null) is { AetheryteId: { } cityAetheryte } toCity)
+            {
+                _world.Log($"The path hops {named[0]} → {named[1]} and the character is outside that city — teleporting to aetheryte {cityAetheryte} first.");
+                _teleportTarget = cityAetheryte;
+                _teleportTerritory = toCity.AetheryteTerritory;
+                return Phase.Teleport;
+            }
             return NextAfterTeleport();
+        }
 
         // Already where a zone-line walk was meant to end — the walk itself handles that arrival.
         if (step.TargetTerritoryId is { } crossing && crossing != step.TerritoryId && _world.TerritoryId == crossing)

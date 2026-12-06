@@ -341,6 +341,32 @@ public class TravelExecutorTests
     }
 
     /// <summary>
+    /// Sap for Smiles (4) hands in at the Botanists' Guild by a hop from the Aetheryte Plaza and
+    /// names no teleport. Demeter left the character out in the Shroud; the hop asked from there
+    /// went nowhere. Teleport to the city, then take the named hop.
+    /// </summary>
+    [Fact]
+    public void A_named_hop_from_outside_its_city_teleports_to_the_city_first()
+    {
+        var w = World();
+        w.TerritoryId = 148;
+        w.AethernetTerritories["[Gridania] Aetheryte Plaza"] = 132;
+        w.AethernetTerritories["[Gridania] Botanists' Guild"] = 133;
+        w.AttunedByTerritory[132] = 2;
+        w.AetheryteTerritories[2] = 132;
+        var ex = new StepExecutor(w);
+        var step = Interact(133, new Vector3(-234, 8, -155));
+        step.AethernetShortcut = ["[Gridania] Aetheryte Plaza", "[Gridania] Botanists' Guild"];
+        ex.Begin(step);
+        for (var i = 0; i < 40 && !w.Calls.Contains("Aethernet [Gridania] Botanists' Guild"); i++) { ex.Tick(); w.Advance(0.5); }
+
+        var teleport = w.Calls.IndexOf("Teleport 2");
+        var hop = w.Calls.IndexOf("Aethernet [Gridania] Botanists' Guild");
+        Assert.True(teleport >= 0, "never teleported to Gridania");
+        Assert.True(hop > teleport, "hopped before reaching the city");
+    }
+
+    /// <summary>
     /// The aethernet is only reachable from a shard or the city aetheryte. Asking for a hop from
     /// the middle of Ul'dah left the run standing still — the data names the shard to travel
     /// <i>from</i> for exactly this reason, and we had been using only the destination.
