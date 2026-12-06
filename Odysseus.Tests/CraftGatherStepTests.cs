@@ -724,6 +724,41 @@ public class CraftGatherStepTests
         Assert.DoesNotContain("StartGather", world.Calls);
     }
 
+    /// <summary>Digging Deeper (2083): the path names the Forelands, Demeter's node is where the character already is.</summary>
+    [Fact]
+    public void A_gather_Demeter_takes_does_not_travel_to_the_zone_the_path_names_first()
+    {
+        var world = new FakeStepWorld { GathererReady = false, TerritoryId = 399 };
+        world.AttunedByTerritory[398] = 76;
+        world.AetheryteTerritories[76] = 398;
+        var own = new FakeOwnGatherer();
+        own.OnDone = () => world.Bag[Ore] = 10;
+        var ex = new StepExecutor(world) { OwnGatherer = own };
+        var step = Gather(new GatherTarget(Ore, 10));
+        step.TerritoryId = 398;
+        ex.Begin(step);
+
+        Assert.Equal(StepStatus.Done, Run(ex, world));
+        Assert.Equal((Ore, 10), Assert.Single(own.Starts));
+        Assert.DoesNotContain(world.Calls, c => c.StartsWith("Teleport"));
+        Assert.Equal(399u, world.TerritoryId);
+    }
+
+    [Fact]
+    public void A_gather_Demeter_cannot_take_still_travels_to_the_zone_for_GatherBuddy()
+    {
+        var world = new FakeStepWorld { GathererReady = true, TerritoryId = 399 };
+        world.AttunedByTerritory[398] = 76;
+        world.AetheryteTerritories[76] = 398;
+        var ex = new StepExecutor(world) { OwnGatherer = new FakeOwnGatherer { CanGatherAnswer = false } };
+        var step = Gather(new GatherTarget(Ore, 10));
+        step.TerritoryId = 398;
+        ex.Begin(step);
+        for (var i = 0; i < 10; i++) { ex.Tick(); world.Advance(0.5); }
+
+        Assert.Contains("Teleport 76", world.Calls);
+    }
+
     [Fact]
     public void Bench_modes_and_off_leave_the_quest_gather_to_GatherBuddy()
     {

@@ -1581,6 +1581,13 @@ public sealed class StepExecutor
         if (!_settleWaived && !TravelsNowhere(step) && !SettledForTravel)
             return Phase.Settle;
 
+        // Demeter travels to its own node. The zone on a Gather step is only where the path's
+        // author gathered, and going there first was a wasted trip: Digging Deeper (2083) names
+        // the Forelands, Demeter's Hardsilver node is in the Hinterlands the character stood in,
+        // so the run teleported to Tailfeather and Demeter teleported straight back.
+        if (OwnGathersStep(step))
+            return Phase.WaitReady;
+
         if (AlreadyThere(step))
             return NextAfterTravel();
 
@@ -1973,6 +1980,19 @@ public sealed class StepExecutor
         }
         if (now - _phaseStart > JumpTimeout && !landing.Repeated)
             Fail($"the jump to {Fmt(landing.Position)} never landed — jump it yourself, then Retry");
+    }
+
+    /// <summary>A Gather step Demeter will take or wait for: something on it it can get, and not in the bags yet.</summary>
+    private bool OwnGathersStep(QuestStep step)
+    {
+        if (step.Kind != StepKind.Gather || step.GatherItems is not { Count: > 0 } items
+            || OwnGatherer is not { Enabled: true, ProbeOnly: false, DryRun: false } own)
+            return false;
+        foreach (var item in items)
+            if (_world.ItemCount(item.ItemId) < item.ItemCount
+                && (own.CanGather(item.ItemId, step.TerritoryId) || own.WaitFor(item.ItemId, _world.UtcNow) is not null))
+                return true;
+        return false;
     }
 
     private Phase NextAfterArrival(QuestStep step)
