@@ -1,12 +1,17 @@
 # Changelog
 
 <!-- LATEST-START -->
+## v0.2.40 — 2026-12-13
+
+### Reports
+- With Debug mode on, Settings → Debug has **Send a test report**: a line marked TEST, sent through Charon to Styx the same way a finished run is, so the Discord setup can be checked without waiting for a run to end
+
+<!-- LATEST-END -->
+
 ## v0.2.39 — 2026-12-13
 
 ### Reports
 - When a whole run ends, Odysseus hands one line to Charon (0.1.80 or later), which passes it to Styx for its Discord channel: a story run ("Reached level 50 — stopping as configured"), one allied society's dailies, a custom delivery run (finished, stopped at the scrip cap or for materials, or faulted), or the work list. A story run of fifty quests is one post, and a society's three dailies are one post. A fault always says why. Stops made by hand, a single quest another plugin asked for, and stops another plugin asked for are not posted
-
-<!-- LATEST-END -->
 
 ## v0.2.38 — 2026-12-05
 
