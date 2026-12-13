@@ -76,6 +76,10 @@ public sealed class OdysseusPlugin : IDalamudPlugin
     private System.DateTime _lastPrune;
     private readonly RunLog _runLog;
     private readonly FleetPublisher _fleet;
+    // Whole runs that end (story run, society dailies, deliveries) go to Charon, which passes them to
+    // Styx for Discord.
+    private readonly Services.Report.RunReportWatch _runReports = new();
+    private readonly Services.Ipc.CharonReport _charonReport;
     private readonly Services.Run.ChocoboKeeper _chocobo;
     private readonly OdysseusIpc _ipc;
     private readonly ConfigWindow _configWindow;
@@ -264,6 +268,7 @@ public sealed class OdysseusPlugin : IDalamudPlugin
 
         _chocobo = new Services.Run.ChocoboKeeper(_world, () => _config.KeepChocoboOut && BusyForOthers(), ChocoboUnlocked);
 
+        _charonReport = new Services.Ipc.CharonReport(pluginInterface);
         _fleet = new FleetPublisher(
             new RelayIpc(PluginInterface, message => Warn(message)),
             BuildFleetStatus,
@@ -831,6 +836,8 @@ public sealed class OdysseusPlugin : IDalamudPlugin
         _questWindows.Tick(_config.Enabled && _config.QuestWindowsOutsideRuns, AnythingOfOursRunning(), System.DateTime.UtcNow);
         // Another plugin's lease (Parcae's turn-ins): asked for explicitly, so not behind our own switches.
         _assist.Tick(_world, _config.Enabled && AnythingOfOursRunning(), System.DateTime.UtcNow);
+        // Before the stop request settles: a run another plugin stopped is that plugin's to report.
+        ReportFinishedRuns();
         // Another plugin's stop after the run is spent once nothing of ours is busy — stopped as asked,
         // faulted, stopped by hand or switched off. Level-triggered, so nothing is left to stop the next start.
         if (_stopRequest.Settle(BusyForOthers()))
@@ -1097,6 +1104,48 @@ public sealed class OdysseusPlugin : IDalamudPlugin
             default:
                 OpenMain();
                 break;
+        }
+    }
+
+    private void ReportFinishedRuns()
+    {
+        var workPhase = Services.Report.RunPhase.Idle;
+        var workStatus = string.Empty;
+#if DEBUG
+        workPhase = _workRunner.State switch
+        {
+            Services.Work.WorkRunState.Starting or Services.Work.WorkRunState.Running => Services.Report.RunPhase.Active,
+            Services.Work.WorkRunState.Done => Services.Report.RunPhase.Done,
+            _ => Services.Report.RunPhase.Idle,
+        };
+        workStatus = _workRunner.Status;
+#endif
+        var society = _tribeRunner.State switch
+        {
+            Services.Tribes.TribeRunState.Idle => Services.Report.RunPhase.Idle,
+            Services.Tribes.TribeRunState.Done => Services.Report.RunPhase.Done,
+            Services.Tribes.TribeRunState.Faulted => Services.Report.RunPhase.Faulted,
+            _ => Services.Report.RunPhase.Active,
+        };
+        var delivery = _deliveryRunner.State switch
+        {
+            Services.Deliveries.DeliveryRunState.Idle => Services.Report.RunPhase.Idle,
+            Services.Deliveries.DeliveryRunState.Done => Services.Report.RunPhase.Done,
+            Services.Deliveries.DeliveryRunState.Blocked => Services.Report.RunPhase.Blocked,
+            Services.Deliveries.DeliveryRunState.Faulted => Services.Report.RunPhase.Faulted,
+            _ => Services.Report.RunPhase.Active,
+        };
+
+        var reports = _runReports.Observe(new Services.Report.RunSnapshot(
+            _controller.State.IsDriving(), _controller.State == RunState.Faulted, _controller.StatusLine, _questGateway.IsRunning,
+            society, _tribeRunner.StatusLine,
+            delivery, _deliveryRunner.StatusLine,
+            workPhase, workStatus,
+            _stopRequest.Requested));
+        foreach (var text in reports)
+        {
+            _charonReport.Send(text);
+            Say($"Discord report: {_charonReport.LastResult}");
         }
     }
 
