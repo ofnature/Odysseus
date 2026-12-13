@@ -57,6 +57,11 @@ public sealed class ConfigWindow : OdysseusWindow
     /// <summary>Opens Explorer on odysseus.log, for sending it with a report. Set by the plugin.</summary>
     public Action? OpenLogFolder { get; set; }
 
+    /// <summary>Sends a test report through Charon to Styx's Discord and returns what came of it.</summary>
+    public Func<string>? SendTestReport { get; set; }
+
+    private string _testReportSaid = string.Empty;
+
     public ConfigWindow(OdysseusConfig config, Action save, PluginPresence presence, PathStore pathStore,
         PriorityList priority, IPriorityWorld priorityWorld, QuestCatalog catalog, Func<int> pendingSales)
         : base("Odysseus Settings##OdysseusConfig")
@@ -851,5 +856,15 @@ public sealed class ConfigWindow : OdysseusWindow
             openLog();
         OdysseusTheme.HelpMarker("Opens the folder with odysseus.log selected — what Odysseus did and why, " +
                                  "the file to send with a report of something going wrong.");
+
+        if (_config.DebugMode && SendTestReport is { } sendTest)
+        {
+            if (ImGui.Button("Send a test report"))
+                _testReportSaid = sendTest();
+            OdysseusTheme.HelpMarker("Sends a line marked TEST the way a finished run is reported: through Charon " +
+                                     "(0.1.80 or later) to Styx, which posts it to its Discord channel.");
+            if (_testReportSaid.Length > 0)
+                ImGui.TextWrapped(_testReportSaid);
+        }
     }
 }

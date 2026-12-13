@@ -254,6 +254,7 @@ whole run ends — a story run ("Reached level 50 — stopping as configured (12
 society's dailies, a custom delivery run, or the work list — never one per quest or per daily, and a
 fault always says why. Stops you make by hand, a quest another plugin asked for through
 `Odysseus.Quest.Start`, and stops another plugin asked for are not posted. Without Charon nothing is sent.
+With Debug mode on, Settings → Debug has **Send a test report**, which sends a line marked TEST the same way.
 
 Gates are extend-only: a published gate never changes its signature or meaning. The one exception
 is the `Odysseus.Gather.*` gates, which moved with the gatherer to **Demeter** as `Demeter.Gather.*`,
