@@ -1,12 +1,17 @@
 # Changelog
 
 <!-- LATEST-START -->
+## v0.2.39 — 2026-12-13
+
+### Reports
+- When a whole run ends, Odysseus hands one line to Charon (0.1.80 or later), which passes it to Styx for its Discord channel: a story run ("Reached level 50 — stopping as configured"), one allied society's dailies, a custom delivery run (finished, stopped at the scrip cap or for materials, or faulted), or the work list. A story run of fifty quests is one post, and a society's three dailies are one post. A fault always says why. Stops made by hand, a single quest another plugin asked for, and stops another plugin asked for are not posted
+
+<!-- LATEST-END -->
+
 ## v0.2.38 — 2026-12-05
 
 ### Travel
 - A quest step that names only an aethernet hop now teleports to that city first when the character is outside it. Sap for Smiles hands in at the Botanists' Guild by a hop from the Gridania Aetheryte Plaza. After Demeter gathered out in the Shroud, Odysseus asked for that hop from there and the run faulted. This broke in v0.2.36, which stopped travelling to the gathering zone before Demeter takes over, so a class quest's turn-in could start outside the city
-
-<!-- LATEST-END -->
 
 ## v0.2.37 — 2026-12-05
 
