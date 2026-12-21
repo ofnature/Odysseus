@@ -1,12 +1,25 @@
 # Changelog
 
 <!-- LATEST-START -->
+## v0.2.41 — 2026-12-20
+
+### Leves
+- New window, **Leves** (`/od leves`, and a button on the main window): levels crafters and gatherers on leves. Tick the classes, set a target level and how many allowances to keep back, and Start picks the leve that pays best at each class's level, takes it from its levemete and sees it through, choosing again at every level-up. "Test run — one leve" does a single one. Settings are kept per character
+- Crafting leves: every item is made first (by the crafter Settings names), so running out of materials stops the run with nothing in the journal; items already in the bags are handed in rather than made again
+- Miner and Botanist leves are gathered by Demeter (0.1.25 or later) at the leve's own nodes. The run takes the leve from the fieldcraft tab, initiates it where it starts, waits for the game to complete it, and takes the lift back to the levemete for the next one. Fisher leves are not run yet
+- **Keep going at the target level** goes on doing leves with classes already there, max level included: the best paid in gil per allowance, after any class still to level, until the allowances run out
+- **Stop after this leve**, while a run is going, finishes the leve in hand — handed in, or complete in the field — and then stops
+- The sheets do not say which levemete gives out a crafting leve. Odysseus tries the likeliest; when that levemete's list does not have it, it remembers what the list showed and tries the next. What it learns is kept, so each levemete is only guessed once per class
+- A leve left in the journal by a stop is finished first on the next start
+- Each levemete has an **Unlock** button that queues its quest chain, and **Unlock all A Realm Reborn** queues every one the character can take. Each of those quests has the character complete one battle leve: Odysseus runs the kill, escort, hunt and search leves on the character's highest combat class, with Daedalus fighting. The others (an item to use, a disguise to see through) hold the run until the leve is done and Skip is pressed
+- A leve run counts as busy for other plugins, takes a stop-after-run between phases, and stops with `/od stop`
+
+<!-- LATEST-END -->
+
 ## v0.2.40 — 2026-12-13
 
 ### Reports
 - With Debug mode on, Settings → Debug has **Send a test report**: a line marked TEST, sent through Charon to Styx the same way a finished run is, so the Discord setup can be checked without waiting for a run to end
-
-<!-- LATEST-END -->
 
 ## v0.2.39 — 2026-12-13
 
