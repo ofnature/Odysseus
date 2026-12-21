@@ -54,6 +54,7 @@ public sealed class OdysseusPlugin : IDalamudPlugin
     private readonly Services.Tribes.TribeState _tribeState;
     private readonly Services.Tribes.TribeRunner _tribeRunner;
     private readonly Services.Deliveries.DeliveryRunner _deliveryRunner;
+    private readonly Services.Leves.LeveRunner _leveRunner;
     private readonly Services.Deliveries.SpendRunner _spender;
     private readonly RewardLedger _rewardLedger;
     private readonly RewardSeller _seller;
@@ -73,6 +74,7 @@ public sealed class OdysseusPlugin : IDalamudPlugin
     private readonly TribesWindow _tribesWindow;
     private readonly Services.Deliveries.DeliveryCatalog _deliveries;
     private readonly DeliveriesWindow _deliveriesWindow;
+    private readonly LevesWindow _levesWindow;
     private System.DateTime _lastPrune;
     private readonly RunLog _runLog;
     private readonly FleetPublisher _fleet;
@@ -356,7 +358,7 @@ public sealed class OdysseusPlugin : IDalamudPlugin
         _questGateway = new Services.Quest.QuestGateway(_controller,
             () => _config.Enabled,
             // The collector and attuner are built below; this is only asked once the plugin is up.
-            () => !_deliveryRunner.IsFinished || !_collector!.IsFinished || !_attuner!.IsFinished,
+            () => !_deliveryRunner.IsFinished || !_leveRunner!.IsFinished || !_collector!.IsFinished || !_attuner!.IsFinished,
             _controller.HasPathFor,
             _quests.IsComplete,
             id => _quests.IsAccepted(id) || unlockPlanner.Plan(id).Steps.All(s => s.QuestId == id),
@@ -384,6 +386,28 @@ public sealed class OdysseusPlugin : IDalamudPlugin
         _deliveriesWindow = new DeliveriesWindow(_deliveries, deliveryState, deliveryBonus, scrips,
             artisan, unlockPlanner, _deliveryRunner, deliveryRequests, _config, SaveConfig, gatherBuddy,
             scripShop, spending, _spender);
+
+        // Crafting and gathering leves: the levelling run, and the levemetes' unlock quests. Gathering
+        // leves are gathered by Demeter. The catalogue reads every NPC once, on a background task; the
+        // window and the runner wait for it.
+        var leveState = new Services.Leves.LeveState(_quests);
+        var leveCatalog = new Services.Leves.LeveCatalog(DataManager, _config.LeveOffers)
+        {
+            Learned = (levemete, leves) =>
+            {
+                _config.LeveOffers[levemete] = leves.OrderBy(id => id).ToList();
+                SaveConfig();
+            },
+        };
+        _leveRunner = new Services.Leves.LeveRunner(_world,
+            new Services.Leves.LeveWorld(GameGui, DataManager, message => Warn(message)),
+            leveState, leveCatalog, artisan, recipes, ingredients,
+            new StepExecutor(_world, dialogue, () => _config.AcceptRewardOvercap) { OwnGatherer = _ownGatherer }, message => Say(message))
+        {
+            StopRequest = _stopRequest,
+        };
+        _levesWindow = new LevesWindow(_config, SaveConfig, leveCatalog, leveState, recipes,
+            unlockPlanner, _leveRunner, () => leveState.CharacterId);
 
         var currents = _currents = new Services.Flight.AetherCurrentCatalog(DataManager, _pathStore, message => Warn(message));
         var flightState = _flight = new Services.Flight.FlightState(message => Warn(message));
@@ -459,6 +483,7 @@ public sealed class OdysseusPlugin : IDalamudPlugin
             () => _debugWindow.IsOpen = true,
             () => _tribesWindow.IsOpen = true,
             () => _deliveriesWindow.IsOpen = true,
+            () => _levesWindow.IsOpen = true,
             () => _journalWindow.IsOpen = true,
             questId => _pathEditorWindow.Open(questId),
             () => TargetManager.Target?.BaseId,
@@ -507,6 +532,7 @@ public sealed class OdysseusPlugin : IDalamudPlugin
         _windowSystem.AddWindow(_questTargets);
         _windowSystem.AddWindow(_tribesWindow);
         _windowSystem.AddWindow(_deliveriesWindow);
+        _windowSystem.AddWindow(_levesWindow);
         _windowSystem.AddWindow(_flightWindow);
         _windowSystem.AddWindow(_journalWindow);
         _windowSystem.AddWindow(_debugWindow);
@@ -526,7 +552,7 @@ public sealed class OdysseusPlugin : IDalamudPlugin
 
         CommandManager.AddHandler(CommandMain, new CommandInfo(OnCommand)
         {
-            HelpMessage = "Open Odysseus. \"/odysseus config\" settings, \"/odysseus tribes\" allied societies, \"/odysseus deliveries\" custom deliveries, \"/odysseus fleet\" dashboard, \"/odysseus log\" step log, \"/odysseus paths\" step editor, \"/odysseus debug\" quest-state dump, \"/odysseus stop\" stops the run.",
+            HelpMessage = "Open Odysseus. \"/odysseus config\" settings, \"/odysseus tribes\" allied societies, \"/odysseus deliveries\" custom deliveries, \"/odysseus leves\" crafting leves, \"/odysseus fleet\" dashboard, \"/odysseus log\" step log, \"/odysseus paths\" step editor, \"/odysseus debug\" quest-state dump, \"/odysseus stop\" stops the run.",
         });
         CommandManager.AddHandler(CommandShort, new CommandInfo(OnCommand)
         {
@@ -886,7 +912,8 @@ public sealed class OdysseusPlugin : IDalamudPlugin
             && (_controller.State.IsDriving()
                 || _tribeRunner.State is not (Services.Tribes.TribeRunState.Idle or Services.Tribes.TribeRunState.Done or Services.Tribes.TribeRunState.Faulted)
                 || _deliveryRunner.State is not (Services.Deliveries.DeliveryRunState.Idle or Services.Deliveries.DeliveryRunState.Done
-                    or Services.Deliveries.DeliveryRunState.Faulted or Services.Deliveries.DeliveryRunState.Blocked)))
+                    or Services.Deliveries.DeliveryRunState.Faulted or Services.Deliveries.DeliveryRunState.Blocked)
+                || !_leveRunner.IsFinished))
             _stagehand.Tick(_world);
 
         // Fetching from the chest is something you asked for by pressing a button, so it runs
@@ -915,6 +942,14 @@ public sealed class OdysseusPlugin : IDalamudPlugin
         {
             NameFrameOwner($"the delivery runner ({_deliveryRunner.State}: {_deliveryRunner.StatusLine})");
             _deliveryRunner.Tick();
+            return;
+        }
+
+        // So does a leve run.
+        if (!_leveRunner.IsFinished)
+        {
+            NameFrameOwner($"the leve runner ({_leveRunner.State}: {_leveRunner.StatusLine})");
+            _leveRunner.Tick();
             return;
         }
 
@@ -1086,6 +1121,9 @@ public sealed class OdysseusPlugin : IDalamudPlugin
             case "deliveries":
                 _deliveriesWindow.IsOpen = true;
                 break;
+            case "leves":
+                _levesWindow.IsOpen = true;
+                break;
             case "flight":
             case "currents":
                 _flightWindow.IsOpen = true;
@@ -1105,6 +1143,7 @@ public sealed class OdysseusPlugin : IDalamudPlugin
             case "stop":
                 _tribeQueue.Clear();
                 _tribeRunner.Stop();
+                _leveRunner.Stop();
                 _controller.Stop();
                 break;
             default:
@@ -1160,6 +1199,7 @@ public sealed class OdysseusPlugin : IDalamudPlugin
         => _controller.State.IsDriving() || !_collector.IsFinished || !_attuner.IsFinished || !_spender.IsFinished
            || _withdrawer.Busy
            || !_deliveryRunner.IsFinished
+           || !_leveRunner.IsFinished
            || _tribeRunner.State is not (Services.Tribes.TribeRunState.Idle or Services.Tribes.TribeRunState.Done
                or Services.Tribes.TribeRunState.Faulted);
 

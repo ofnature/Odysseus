@@ -31,6 +31,7 @@ public sealed class DemeterGatherer : IOwnGatherer
     private const string DescribeGate = "Demeter.Item.DescribeJson";
     private const string StartGate = "Demeter.Item.Start";
     private const string StopGate = "Demeter.Item.Stop";
+    private const string StartAtGate = "Demeter.Item.StartAt";
     private const string StatusGate = "Demeter.Item.GetStatusJson";
     private const string ToggleListsGate = "Demeter.Ui.ToggleLists";
 
@@ -49,6 +50,7 @@ public sealed class DemeterGatherer : IOwnGatherer
     private ICallGateSubscriber<uint, string>? _describe;
     private ICallGateSubscriber<uint, int, int, uint, bool>? _start;
     private ICallGateSubscriber<object?>? _stop;
+    private ICallGateSubscriber<string, bool>? _startAt;
     private ICallGateSubscriber<string>? _status;
     private ICallGateSubscriber<object?>? _toggleLists;
 
@@ -130,6 +132,29 @@ public sealed class DemeterGatherer : IOwnGatherer
     }
 
     /// <summary>Nothing to do: Demeter ticks its own gatherer.</summary>
+    /// <summary>Demeter.Item.StartAt (Demeter API 5): the nodes and spots as JSON.</summary>
+    public bool StartAt(uint itemId, int count, uint classJobId, uint territoryId,
+        System.Collections.Generic.IReadOnlyList<uint> nodeIds, System.Collections.Generic.IReadOnlyList<System.Numerics.Vector3> spots)
+    {
+        if (!Enabled)
+            return false;
+        var json = JsonSerializer.Serialize(new
+        {
+            itemId,
+            count,
+            classJobId,
+            territoryId,
+            nodeIds,
+            spots = System.Linq.Enumerable.Select(spots, s => new { x = s.X, y = s.Y, z = s.Z }),
+        });
+        var started = Call(() => (_startAt ??= _pluginInterface.GetIpcSubscriber<string, bool>(StartAtGate)).InvokeFunc(json), false);
+        _statusUntil = TimeSpan.MinValue;
+        _log(started
+            ? $"Asked Demeter for {count} × item {itemId} at {nodeIds.Count} leve node(s), {spots.Count} spot(s)."
+            : $"Demeter refused {count} × item {itemId} at the leve's nodes — see Demeter's log (it needs Demeter 0.1.25 or later).");
+        return started;
+    }
+
     public void Tick()
     {
     }

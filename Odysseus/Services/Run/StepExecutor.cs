@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Numerics;
 using Odysseus.Services.Paths;
 
@@ -81,6 +82,8 @@ public sealed class StepExecutor
         NpcWait,
         /// <summary>Holding on a path note: the player has something to do that we cannot.</summary>
         Instruction,
+        /// <summary>At a trial leve's start: initiate it, then fight what it marks until it is complete.</summary>
+        BattleLeve,
         /// <summary>Holding while the player runs a duty we do not: the quest moving on releases it.</summary>
         DutyByHand,
         /// <summary>Vendor interacted with, waiting for the shop window.</summary>
@@ -121,6 +124,66 @@ public sealed class StepExecutor
 
     /// <summary>How long a path note waits for the player before it gives up on them.</summary>
     private static readonly TimeSpan InstructionMax = TimeSpan.FromMinutes(15);
+
+    /// <summary>From arriving at a leve's start to it being under way.</summary>
+    private static readonly TimeSpan LeveInitiateMax = TimeSpan.FromSeconds(60);
+    /// <summary>A leve's own limit is twenty minutes; past this it has failed or is stuck.</summary>
+    private static readonly TimeSpan LeveRunMax = TimeSpan.FromMinutes(22);
+    private static readonly TimeSpan LevePressGap = TimeSpan.FromSeconds(1.5);
+    private static readonly TimeSpan LeveOpenGap = TimeSpan.FromSeconds(4);
+    /// <summary>Initiate pressed and no difficulty window: the leve is taken as started after this.</summary>
+    private static readonly TimeSpan LeveNoDifficultyWait = TimeSpan.FromSeconds(8);
+    /// <summary>How long without a marked target in view before it is said.</summary>
+    private static readonly TimeSpan LeveNoTargetSay = TimeSpan.FromSeconds(30);
+    /// <summary>The leve gone from the journal and not complete: the quest gets this long to move on.</summary>
+    private static readonly TimeSpan LeveGoneWait = TimeSpan.FromSeconds(10);
+    /// <summary>After Initiate, how long a gathering leve's map circles are waited for before its start stands in.</summary>
+    private static readonly TimeSpan LeveGatherMarkerWait = TimeSpan.FromSeconds(5);
+    /// <summary>Between asking the gatherer and it reporting busy.</summary>
+    private static readonly TimeSpan LeveGatherSettle = TimeSpan.FromSeconds(4);
+    /// <summary>The gatherer done and the gathering leve not complete: how long the game gets to count it.</summary>
+    private static readonly TimeSpan LeveGatherCountWait = TimeSpan.FromSeconds(8);
+    /// <summary>How often the gatherer is asked again before the leve is given up on.</summary>
+    private const int LeveGatherAsksMax = 3;
+    /// <summary>A gathering leve's journal sequence once everything is gathered, before the game completes it.</summary>
+    private const byte LeveGathered = 255;
+    /// <summary>From everything gathered to the game completing the leve: well over a minute was seen.</summary>
+    private static readonly TimeSpan LeveCompleteWait = TimeSpan.FromMinutes(3);
+    /// <summary>What a gathering leve that counts locations is asked for: more than any has, so it is the leve completing that stops it.</summary>
+    private const int LeveGatherOpenCount = 99;
+    /// <summary>How long a finished leve's "return to the levemete?" countdown runs.</summary>
+    private static readonly TimeSpan LeveReturnOffer = TimeSpan.FromSeconds(20);
+    /// <summary>How long the hand-in waits for that offer before setting off on its own.</summary>
+    private static readonly TimeSpan LeveReturnHold = TimeSpan.FromSeconds(8);
+    /// <summary>The longest the lift is waited for once taken.</summary>
+    private static readonly TimeSpan LeveReturnLift = TimeSpan.FromSeconds(10);
+    /// <summary>Moved this far since the yes, and the lift has landed.</summary>
+    private const float LeveReturnMoved = 30f;
+    /// <summary>Quiet this long with nothing marked, and the run goes looking at the leve's map locations.</summary>
+    private static readonly TimeSpan LeveSpotQuiet = TimeSpan.FromSeconds(6);
+    /// <summary>Presses at one bait spot before it is taken to refuse the bait.</summary>
+    private const int LeveHuntTriesPerSpot = 4;
+    /// <summary>Presses at one Search-leve stash before it counts as searched.</summary>
+    private const int LeveSearchTriesPerStash = 2;
+    /// <summary>How long laid bait is given to lure the target out.</summary>
+    private static readonly TimeSpan LeveHuntLureWait = TimeSpan.FromSeconds(20);
+    /// <summary>A leve circle this close to where the leve starts is the start's own.</summary>
+    private const float LeveStartCircle = 50f;
+    /// <summary>How far a leg goes before the charge is called up again.</summary>
+    private const float LeveEscortLeg = 15f;
+    /// <summary>The charge this close has come up: the next leg can go.</summary>
+    private const float LeveEscortNear = 8f;
+    /// <summary>Beyond this a beckon is not trusted to reach the charge: walk back to it first.</summary>
+    private const float LeveBeckonReach = 25f;
+    /// <summary>Walking back to the charge stops this close to it.</summary>
+    private const float LeveWalkBackTo = 10f;
+    /// <summary>Hostile leve targets within this are fought before leading on.</summary>
+    private const float LeveEscortGuard = 30f;
+    private static readonly TimeSpan LeveBeckonGap = TimeSpan.FromSeconds(4);
+    /// <summary>Close enough to a leve location to call it reached.</summary>
+    private const float LeveSpotReach = 12f;
+    /// <summary>Leve targets are hunted as far as the object table sees.</summary>
+    private const float LeveTargetRadius = 120f;
 
     /// <summary>How long a waited-for NPC gets to walk to their spot.</summary>
     private static readonly TimeSpan NpcWaitMax = TimeSpan.FromMinutes(5);
@@ -323,6 +386,51 @@ public sealed class StepExecutor
 
     private QuestStep? _step;
     private ushort _questId;
+
+    // ── a trial leve run in place of its note ──
+    private Leves.BattleLeveInfo? _battleLeve;
+    /// <summary>Set for the length of <see cref="BeginLeve"/>: the leve Begin arms in place of a quest's trial leve.</summary>
+    private Leves.BattleLeveInfo? _directLeve;
+    private DateTime _leveGatherAskedAt;
+    private DateTime _leveGatherIdleSince;
+    private int _leveGatherAsks;
+    private DateTime _leveGatheredAt;
+    private bool _leveStarted;
+    private DateTime _leveStartedAt;
+    private DateTime _leveLastPress;
+    private DateTime _leveLastOpen;
+    private DateTime _leveInitiatePressedAt;
+    private bool _leveDifficultyPressed;
+    private bool _leveGreyedSaid;
+    private DateTime _leveLastTarget;
+    private bool _leveNoTargetSaid;
+    private DateTime _leveGoneAt;
+    private Leves.LeveJournalEntry? _leveLastEntry;
+    private DateTime _lastLeveListPress;
+    /// <summary>Until when the hand-in of a trial leve's quest takes the levemete's "return?" offer.</summary>
+    private DateTime _leveReturnUntil;
+    /// <summary>Until when the hand-in stands still for the levemete's "return?" offer.</summary>
+    private DateTime _leveReturnHoldUntil;
+    /// <summary>Where the character stood when the lift was taken: moved far from it, the lift has landed.</summary>
+    private Vector3? _leveReturnFrom;
+    /// <summary>Leve locations stood at with nothing to fight — a Round leve moves on from them.</summary>
+    private readonly List<Vector3> _leveSpotsDone = [];
+    private Vector3? _leveSpot;
+    private bool _leveBeckoned;
+    private bool _leveBeckonOwed;
+    private bool _leveWalkingBack;
+    private int _leveHuntHeld = -1;
+    private DateTime _leveHuntLastTry;
+    private Vector3? _leveHuntAt;
+    private int _leveHuntTries;
+    private DateTime _leveHuntWaitUntil;
+    private readonly List<Vector3> _leveHuntUsed = [];
+    private DateTime _leveLastBeckon;
+    private Vector3? _leveEscortTo;
+    private bool _leveNoDestinationSaid;
+    private DateTime _leveSpotIssued;
+    private DateTime _leveAtSpotSince;
+    private bool _trialTakenSaid;
     private bool _listAnswered;
 
     /// <summary>The unnamed list this step already took the first option of — its entries, joined.</summary>
@@ -635,6 +743,7 @@ public sealed class StepExecutor
     public string PhaseName => _phase switch
     {
         Phase.Instruction when _step?.Comment is { Length: > 0 } note => $"Instruction — {note} (press Skip when done)",
+        Phase.BattleLeve when _battleLeve is { } leve => _leveStarted ? $"Leve — fighting \"{leve.Name}\"" : $"Leve — initiating \"{leve.Name}\"",
         Phase.DutyByHand when _byHandNote.Length > 0 => $"Waiting for you — {_byHandNote}",
         Phase.Gather when _timedWaitNote.Length > 0 => _timedWaitNote,
         _ => _phase.ToString(),
@@ -693,6 +802,77 @@ public sealed class StepExecutor
             _battlehornSummonedAt = default;
             _lastBattlehornTry = default;
             step = step.As(StepKind.Interact);
+        }
+
+        _battleLeve = null;
+        _trialTakenSaid = false;
+        // The offer comes as the leve completes, and the quest moving on starts the hand-in under it.
+        _leveReturnUntil = step.Kind == StepKind.CompleteQuest && questId != 0 && _world.TrialLeveOf(questId) is not null
+            ? _world.UtcNow + LeveReturnOffer : default;
+        _leveReturnHoldUntil = _leveReturnUntil == default ? default : _world.UtcNow + LeveReturnHold;
+        _leveReturnFrom = null;
+        if (step.Kind == StepKind.Instruction && (_directLeve ?? (questId != 0 ? _world.TrialLeveOf(questId) : null)) is { } trial)
+        {
+            // "Complete the Trial Levequest": the levemete unlock quests' note. A leve won by killing
+            // what it marks is run here — the note becomes the walk to where it starts, and arriving
+            // initiates it. The other kinds need more than a fight and stay the player's.
+            if (!trial.Runnable)
+                _world.Log($"Quest {questId}: its trial leve \"{trial.Name}\" is a {trial.RuleName} leve, which Odysseus cannot run yet — do it by hand, then press Skip.");
+            else if (_world.LeveInJournal(trial.LeveId) is null && !_world.IsLeveComplete(trial.LeveId))
+            {
+                // Accepting the quest opens the levemete's list on the leve, and the leve is taken
+                // there (the dialogue takes it). Closed without it, talk to them again: the quest
+                // not moving replays this step, by then with the leve in the journal.
+                if (trial.LevemeteDataId != 0)
+                {
+                    _world.Log($"Quest {questId}: its trial leve \"{trial.Name}\" is not in the journal — talking to the levemete to take it.");
+                    step = step.As(StepKind.Interact);
+                    step.DataId = trial.LevemeteDataId;
+                    step.Position = trial.LevemetePosition;
+                    step.TerritoryId = trial.LevemeteTerritoryId;
+                }
+                else
+                    _world.Log($"Quest {questId}: its trial leve \"{trial.Name}\" is not in the journal — take it from the levemete, then press Skip once it is done.");
+            }
+            else
+            {
+                _battleLeve = trial;
+                _leveStarted = false;
+                _leveStartedAt = default;
+                _leveLastPress = default;
+                _leveLastOpen = default;
+                _leveInitiatePressedAt = default;
+                _leveDifficultyPressed = false;
+                _leveGreyedSaid = false;
+                _leveLastTarget = default;
+                _leveNoTargetSaid = false;
+                _leveGoneAt = default;
+                _leveLastEntry = null;
+                _leveSpotsDone.Clear();
+                _leveSpot = null;
+                _leveSpotIssued = default;
+                _leveAtSpotSince = default;
+                _leveBeckoned = false;
+                _leveBeckonOwed = false;
+                _leveWalkingBack = false;
+                _leveLastBeckon = default;
+                _leveHuntHeld = -1;
+                _leveHuntLastTry = default;
+                _leveHuntAt = null;
+                _leveHuntTries = 0;
+                _leveHuntWaitUntil = default;
+                _leveHuntUsed.Clear();
+                _leveEscortTo = null;
+                _leveNoDestinationSaid = false;
+                _leveGatherAskedAt = default;
+                _leveGatherIdleSince = default;
+                _leveGatherAsks = 0;
+                _leveGatheredAt = default;
+                _world.Log((questId != 0 ? $"Quest {questId}: running its trial leve" : "Running the leve") + $" \"{trial.Name}\" ({trial.RuleName}) — going to where it starts, {Fmt(trial.Start)} in territory {trial.TerritoryId}.");
+                step = step.As(StepKind.WalkTo);
+                step.Position = trial.Start;
+                step.TerritoryId = trial.TerritoryId;
+            }
         }
 
         ReleaseAutoSnipe();
@@ -872,8 +1052,26 @@ public sealed class StepExecutor
         Enter(step.DelaySecondsAtStart is > 0 ? Phase.Delay : NextAfterDelay());
     }
 
+    /// <summary>
+    /// A leve in the journal that no quest asks for — a gathering leve the leve run took: go to where
+    /// it starts, initiate it, and work it until the game counts it complete (<see cref="StepStatus.Done"/>).
+    /// </summary>
+    public void BeginLeve(Leves.BattleLeveInfo leve)
+    {
+        _directLeve = leve;
+        try
+        {
+            Begin(new QuestStep { Kind = StepKind.Instruction, KindName = "Instruction", Position = leve.Start, TerritoryId = leve.TerritoryId });
+        }
+        finally
+        {
+            _directLeve = null;
+        }
+    }
+
     public void Cancel()
     {
+        StopLeveGather();
         if (Status == StepStatus.Running)
         {
             _world.StopMoving();
@@ -985,6 +1183,34 @@ public sealed class StepExecutor
         // A door's travel question, whatever phase the step is in (the Dialogue phase answers it too).
         if (_phase != Phase.Dialogue)
             AnswerTravelQuestion(step, now);
+
+        // A finished leve offers a lift back: "Return to the levemete at Costa del Sol?", on a
+        // countdown. The trial leve's hand-in is at that levemete, so take it — the walk resumes
+        // from wherever it lands.
+        if (now < _leveReturnUntil && _world.IsAddonVisible("SelectYesno") && now - _leveLastPress >= LevePressGap)
+        {
+            _leveLastPress = now;
+            _leveReturnUntil = default;
+            // Held on until the lift has moved the character, not merely until the yes.
+            _leveReturnHoldUntil = now + LeveReturnLift;
+            _leveReturnFrom = _world.PlayerPosition;
+            _world.Log($"Answering yes to \"{_world.YesNoPrompt()}\" — the hand-in is at the levemete.");
+            _world.StopMoving();
+            _world.SelectYesNo(true);
+            _lastMoveIssue = now;
+        }
+        // The offer comes a few seconds after the leve ends (3s on every unlock so far): the
+        // hand-in waits for it rather than calling the mount for a trip the lift makes anyway.
+        if (_leveReturnFrom is { } from && Vector3.Distance(_world.PlayerPosition, from) > LeveReturnMoved)
+        {
+            _leveReturnHoldUntil = default;
+            _leveReturnFrom = null;
+            // The trip was planned from where the leve ended: plan it again from the levemete.
+            if (_phase is Phase.Mount or Phase.Move)
+                Enter(NextAfterTravel());
+        }
+        if (now < _leveReturnHoldUntil)
+            return Status;
 
         // A fight that wants its mob left alive under a line holds Daedalus from the step's first
         // tick, not from the fight phase: a mob that aggroes on the approach or the landing is
@@ -1246,6 +1472,10 @@ public sealed class StepExecutor
                     _phaseStart = now;
                 else if (now - _phaseStart > DutyByHandMax)
                     Fail($"waited {DutyByHandMax.TotalHours:F0}h for the duty to be run by hand — {_byHandNote}");
+                break;
+
+            case Phase.BattleLeve:
+                TickBattleLeve(now);
                 break;
 
             case Phase.Instruction:
@@ -2033,6 +2263,10 @@ public sealed class StepExecutor
 
         switch (step.Kind)
         {
+            case StepKind.WalkTo when _battleLeve is not null:
+                // Initiate works from the saddle, but nothing fights from it.
+                return _world.IsMounted ? BeginDismount(Phase.BattleLeve) : Phase.BattleLeve;
+
             case StepKind.WalkTo or StepKind.None:
                 return Phase.Finish;
 
@@ -4511,8 +4745,10 @@ public sealed class StepExecutor
     private static GearsetInfo? Highest(System.Collections.Generic.IReadOnlyList<GearsetInfo> sets, JobKind kind)
     {
         GearsetInfo? best = null;
+        // Never a limited job: the quests that ask for "the combat job" exclude them (Leves of
+        // Camp Drybone: "Any Disciple of War or Magic (excluding limited jobs)").
         foreach (var s in sets)
-            if (s.Kind == kind && (best is null || s.Level > best.Level))
+            if (s.Kind == kind && !s.Limited && (best is null || s.Level > best.Level))
                 best = s;
         return best;
     }
@@ -4689,6 +4925,35 @@ public sealed class StepExecutor
             _sawOccupied = true;
             _phaseStart = now;
             _world.Log("Quest offer accepted.");
+            return;
+        }
+
+        // A levemete unlock quest's trial leve: the levemete opens their list on it, and it has to be
+        // taken there as well ("Accept Trial Leve") or the quest never moves on. Select it, accept it,
+        // close the list once it is in the journal.
+        if (_questId != 0 && _world.IsLeveListOpen && _world.TrialLeveOf(_questId) is { } trialOffered)
+        {
+            _sawOccupied = true;
+            _phaseStart = now;
+            if (now - _lastLeveListPress < LevePressGap)
+                return;
+            _lastLeveListPress = now;
+            if (_world.LeveInJournal(trialOffered.LeveId) is not null || _world.IsLeveComplete(trialOffered.LeveId))
+            {
+                _world.CloseLeveList();
+                if (!_trialTakenSaid)
+                {
+                    _trialTakenSaid = true;
+                    _world.Log($"Trial leve \"{trialOffered.Name}\" is in the journal — closing the levemete's list.");
+                }
+            }
+            else if (_world.LeveShownInList != trialOffered.LeveId)
+                _world.SelectLeveInList(trialOffered.LeveId);
+            else
+            {
+                _world.AcceptLeveInList(trialOffered.LeveId);
+                _world.Log($"Taking the trial leve \"{trialOffered.Name}\" from the levemete's list.");
+            }
             return;
         }
 
@@ -5342,6 +5607,529 @@ public sealed class StepExecutor
         _combatHoldOn = false;
     }
 
+    /// <summary>
+    /// A trial leve, from its start point: open it in the journal, press Initiate, take the difficulty
+    /// offered, then engage what the game marks until the leve is complete. The quest moving on —
+    /// its next step is the hand-in at the levemete — is what the run waits for after that.
+    /// </summary>
+    private void TickBattleLeve(DateTime now)
+    {
+        var leve = _battleLeve!;
+        var entry = _world.LeveInJournal(leve.LeveId);
+        if (entry != _leveLastEntry)
+        {
+            // What the journal entry does through a leve is not known yet; the log is how it will be.
+            _world.Log($"Leve \"{leve.Name}\": journal entry " + (entry is { } e ? $"sequence {e.Sequence}, flags 0x{e.Flags:X4}." : "gone."));
+            _leveLastEntry = entry;
+        }
+        if (_world.IsLeveComplete(leve.LeveId))
+        {
+            StopLeveGather();
+            _world.Log($"Leve \"{leve.Name}\" complete.");
+            Enter(Phase.Finish);
+            return;
+        }
+        if (leve.Gather is not null && (entry is { Sequence: LeveGathered } || (entry is null && _leveGatheredAt != default)))
+        {
+            TickLeveGathered(leve, entry, now);
+            return;
+        }
+        if (entry is null)
+        {
+            // Completion can clear the entry a moment before the flag reads, and the quest moving on
+            // replaces this step anyway. Gone for good without either is a leve lost.
+            if (_leveGoneAt == default)
+                _leveGoneAt = now;
+            else if (now - _leveGoneAt > LeveGoneWait)
+                Fail($"the leve \"{leve.Name}\" left the journal without being completed");
+            return;
+        }
+        _leveGoneAt = default;
+
+        if (!_leveStarted)
+        {
+            TickLeveInitiate(leve, now);
+            return;
+        }
+
+        if (now - _leveStartedAt > LeveRunMax)
+        {
+            Fail($"the leve \"{leve.Name}\" was not complete {LeveRunMax.TotalMinutes:F0} min after it began");
+            return;
+        }
+        if (leve.Gather is { } gather)
+        {
+            TickLeveGather(leve, gather, now);
+            return;
+        }
+        CommandAi(true);
+        if (_world.InCombat)
+        {
+            _leveLastTarget = now;
+            _leveNoTargetSaid = false;
+            return; // Daedalus is fighting
+        }
+        if (_world.DaedalusDisabledByUser)
+        {
+            if (!_daedalusOffSaid)
+            {
+                _daedalusOffSaid = true;
+                _world.Log("Daedalus is switched off — not pulling the leve's targets. Enable it to carry on.");
+            }
+            return;
+        }
+        _daedalusOffSaid = false;
+        if (leve.IsEscort)
+        {
+            TickLeveEscort(leve, now);
+            return;
+        }
+        if (_world.AttackNearestLeveTarget(LeveTargetRadius))
+        {
+            _leveLastTarget = now;
+            _leveNoTargetSaid = false;
+            _leveSpot = null;
+            _leveAtSpotSince = default;
+            return;
+        }
+        // After the fight: what the bait lures out is marked, so it is fought before more is laid.
+        if (leve.IsHunt && TickLeveHunt(leve, now))
+            return;
+        if (leve.IsSearch && TickLeveSearch(leve, now))
+            return;
+        if (now - _leveLastTarget > LeveSpotQuiet && GoToLeveSpot(leve, now))
+            return;
+        if (!_leveNoTargetSaid && now - _leveLastTarget > LeveNoTargetSay)
+        {
+            _leveNoTargetSaid = true;
+            _world.Log($"Leve \"{leve.Name}\": no marked target in view from {Fmt(_world.PlayerPosition)} — waiting for one.");
+        }
+    }
+
+    /// <summary>
+    /// Nothing marked in view: walk to the nearest of the leve's map locations not yet stood at with
+    /// nothing to fight. A Round leve's targets wait at each location in turn. False when there is
+    /// nowhere left to go.
+    /// </summary>
+    private bool GoToLeveSpot(Leves.BattleLeveInfo leve, DateTime now)
+    {
+        var here = _world.PlayerPosition;
+        if (_leveSpot is { } spot)
+        {
+            if (Vector3.Distance(here, spot) <= LeveSpotReach)
+            {
+                if (_leveAtSpotSince == default)
+                    _leveAtSpotSince = now;
+                if (now - _leveAtSpotSince < LeveSpotQuiet)
+                    return true;   // give what lives here a moment to show
+                _world.Log($"Leve \"{leve.Name}\": nothing marked at {Fmt(spot)} — on to the next location.");
+                _leveSpotsDone.Add(spot);
+                _leveSpot = null;
+                _leveAtSpotSince = default;
+            }
+            else
+            {
+                if (!_world.IsMoving && now - _leveSpotIssued > LevePressGap * 2)
+                {
+                    _leveSpotIssued = now;
+                    _world.MoveTo(spot, false);
+                }
+                return true;
+            }
+        }
+
+        var spots = _world.LeveMarkers(leve.LeveId, leve.Name);
+        var next = spots.Where(s => !_leveSpotsDone.Any(d => Vector3.Distance(d, s) < LeveSpotReach))
+            .OrderBy(s => Vector3.Distance(here, s)).Cast<Vector3?>().FirstOrDefault();
+        if (next is null)
+        {
+            if (_leveSpotsDone.Count > 0 && spots.Count > 0)
+                _leveSpotsDone.Clear();   // every location tried: the targets may have come back to one
+            return false;
+        }
+        _leveSpot = next;
+        _leveSpotIssued = now;
+        _leveAtSpotSince = default;
+        _world.Log($"Leve \"{leve.Name}\": going to its location at {Fmt(next.Value)}, {Vector3.Distance(here, next.Value):F0}y away.");
+        _world.MoveTo(next.Value, false);
+        return true;
+    }
+
+    /// <summary>
+    /// A Guide leve: the charge follows a /beckon, and is walked to the destination the map circles
+    /// in short legs so it keeps up. Whatever the leve marks hostile on the way is fought first —
+    /// the charge is what they are after.
+    /// </summary>
+    private void TickLeveEscort(Leves.BattleLeveInfo leve, DateTime now)
+    {
+        if (_world.AttackEnemyTargeting(leve.EscortBaseId, LeveEscortGuard)
+            || _world.AttackNearestLeveTarget(LeveEscortGuard, except: leve.EscortBaseId))
+        {
+            _leveLastTarget = now;
+            return;
+        }
+
+        var here = _world.PlayerPosition;
+        if (_world.PositionOfDataId(leve.EscortBaseId) is not { } charge)
+        {
+            if (!_leveNoTargetSaid && now - _leveLastTarget > LeveNoTargetSay)
+            {
+                _leveNoTargetSaid = true;
+                _world.Log($"Leve \"{leve.Name}\": the one to lead ({leve.EscortBaseId}) is not in view from {Fmt(here)} — waiting.");
+            }
+            return;
+        }
+        _leveLastTarget = now;
+        _leveNoTargetSaid = false;
+
+        // A beckon brings the charge to where the character stands, not along after them ("The
+        // orphaned sylph begins moving towards you"): so each leg ends in a beckon, and the next leg
+        // waits for it to come up.
+        var apart = Vector3.Distance(here, charge);
+
+        // A beckon does nothing from too far off — after a fight that drew the character away
+        // (Tail in Tow, 0.2.40: beckoned from where the buccaneer died, and the charge never came).
+        // Walk back to it first.
+        if (apart > LeveBeckonReach || (_leveWalkingBack && apart > LeveWalkBackTo))
+        {
+            if (!_leveWalkingBack)
+            {
+                _leveWalkingBack = true;
+                _world.Log($"Leve \"{leve.Name}\": {apart:F0}y from the one to lead — walking back to it.");
+            }
+            _leveBeckonOwed = true;
+            if (now - _leveSpotIssued >= LevePressGap * 2)
+            {
+                _leveSpotIssued = now;
+                _world.MoveTo(charge, false);
+            }
+            return;
+        }
+        if (_leveWalkingBack)
+        {
+            _leveWalkingBack = false;
+            _world.StopMoving();
+        }
+        if (_world.IsMoving)
+            return;
+        if (_leveBeckonOwed || (apart > LeveEscortNear && now - _leveLastBeckon >= LeveBeckonGap))
+        {
+            if (now - _leveLastBeckon < LevePressGap || !_world.TryTargetDataId(leve.EscortBaseId))
+                return;
+            _leveLastBeckon = now;
+            _leveBeckonOwed = false;
+            _world.SendChatCommand("/beckon");
+            if (!_leveBeckoned)
+                _world.Log($"Leve \"{leve.Name}\": beckoning the one to lead ({leve.EscortBaseId}).");
+            _leveBeckoned = true;
+            return;
+        }
+        if (apart > LeveEscortNear)
+            return;   // called; let it come up
+
+        if (_leveEscortTo is null)
+        {
+            // The destination is a circle on the map; the leve's start is one too, and for a while
+            // after Initiate the only one (Tail in Tow, 0.2.40: led the charge back to it). So a
+            // circle at the start is never the destination — the map is read until another shows.
+            var spots = _world.LeveMarkers(leve.LeveId, leve.Name);
+            _leveEscortTo = spots.Where(s => Vector3.Distance(s, leve.Start) > LeveStartCircle)
+                .OrderByDescending(s => Vector3.Distance(s, leve.Start)).Cast<Vector3?>().FirstOrDefault();
+            if (_leveEscortTo is not { } chosen)
+            {
+                if (!_leveNoDestinationSaid)
+                {
+                    _leveNoDestinationSaid = true;
+                    _world.Log($"Leve \"{leve.Name}\": the map shows no destination for the escort yet — waiting for it.");
+                }
+                return;
+            }
+            _world.Log($"Leve \"{leve.Name}\": leading to {Fmt(chosen)}, {Vector3.Distance(here, chosen):F0}y away.");
+        }
+
+        var to = _leveEscortTo.Value;
+        var left = Vector3.Distance(here, to);
+        if (left <= LeveSpotReach)
+            return;   // there: the charge arriving is the leve done
+        if (now - _leveSpotIssued < LevePressGap)
+            return;
+        var leg = here + Vector3.Normalize(to - here) * MathF.Min(LeveEscortLeg, left);
+        _leveSpotIssued = now;
+        _leveBeckonOwed = true;   // called again where the leg ends
+        _world.MoveTo(leg, false);
+    }
+
+    /// <summary>
+    /// A Hunt leve's own part. The leve's enemies drop the bait; each piece is laid at a bait spot
+    /// ("Prime Location") by using it there, one piece a spot (Appetite for Abduction, 0.2.40), and
+    /// may lure the target out — marked, so the kill loop takes it. A spot that took a piece and
+    /// lured nothing, or would not take one, is left for the next. False with no bait in hand or no
+    /// fresh spot in view, leaving the character to the kill loop and the leve's map locations.
+    /// </summary>
+    private bool TickLeveHunt(Leves.BattleLeveInfo leve, DateTime now)
+    {
+        var held = _world.ItemCount(leve.HuntItemId);
+        if (held != _leveHuntHeld)
+        {
+            if (held < _leveHuntHeld && _leveHuntAt is { } laidAt)
+            {
+                _world.Log($"Leve \"{leve.Name}\": the bait was laid at {Fmt(laidAt)} — waiting for what it lures out.");
+                _leveHuntUsed.Add(laidAt);
+                _leveHuntAt = null;
+                _leveHuntWaitUntil = now + LeveHuntLureWait;
+            }
+            _leveHuntHeld = held;
+            _world.Log($"Leve \"{leve.Name}\": {held} of the {leve.HuntItemCount} bait ({leve.HuntItemId}) in hand.");
+        }
+        if (now < _leveHuntWaitUntil)
+            return true;   // the lure takes a moment; the kill loop above answers it
+        if (held == 0)
+            return false;
+
+        if (_leveHuntAt is null)
+        {
+            var here = _world.PlayerPosition;
+            _leveHuntAt = _world.PositionsOfDataId(leve.LeveObject)
+                .Where(s => !_leveHuntUsed.Any(u => Vector3.Distance(u, s) < 3f))
+                .OrderBy(s => Vector3.Distance(here, s)).Cast<Vector3?>().FirstOrDefault();
+            _leveHuntTries = 0;
+            if (_leveHuntAt is not { } chosen)
+                return false;   // no fresh spot in view: the leve's map locations lead to more
+            _world.Log($"Leve \"{leve.Name}\": taking the bait to the spot at {Fmt(chosen)}, {Vector3.Distance(here, chosen):F0}y away.");
+        }
+        if (now - _leveHuntLastTry < LeveBeckonGap)
+            return true;
+        _leveHuntLastTry = now;
+
+        var at = _leveHuntAt.Value;
+        if (Vector3.Distance(_world.PlayerPosition, at) > InteractReach)
+        {
+            _world.MoveTo(at, false);
+            return true;
+        }
+        if (_leveHuntTries >= LeveHuntTriesPerSpot)
+        {
+            _world.Log($"Leve \"{leve.Name}\": the spot at {Fmt(at)} took nothing — trying another.");
+            _leveHuntUsed.Add(at);
+            _leveHuntAt = null;
+            return true;
+        }
+        _leveHuntTries++;
+        _world.StopMoving();
+        // The bait is a key item used on the spot, as from the Key Items window (0.2.40: pressing
+        // the spot itself did nothing).
+        _world.Log($"Leve \"{leve.Name}\": laying the bait at {Fmt(at)}.");
+        if (_world.TryTargetDataIdAt(leve.LeveObject, at))
+            _world.UseItem(leve.HuntItemId);
+        return true;
+    }
+
+    /// <summary>
+    /// A Search leve's own part: walk to the nearest stash not yet searched and search it. What the
+    /// search stirs up is marked and fought by the kill loop first; the leve ends when its items are
+    /// found. False with no unsearched stash in view, leaving the character to the leve's map locations.
+    /// </summary>
+    private bool TickLeveSearch(Leves.BattleLeveInfo leve, DateTime now)
+    {
+        if (_leveHuntAt is null)
+        {
+            var here = _world.PlayerPosition;
+            _leveHuntAt = _world.PositionsOfDataId(leve.LeveObject)
+                .Where(s => !_leveHuntUsed.Any(u => Vector3.Distance(u, s) < 3f))
+                .OrderBy(s => Vector3.Distance(here, s)).Cast<Vector3?>().FirstOrDefault();
+            _leveHuntTries = 0;
+            if (_leveHuntAt is not { } chosen)
+                return false;
+            _world.Log($"Leve \"{leve.Name}\": searching the stash at {Fmt(chosen)}, {Vector3.Distance(here, chosen):F0}y away.");
+        }
+        if (now - _leveHuntLastTry < LeveBeckonGap)
+            return true;
+        _leveHuntLastTry = now;
+
+        var at = _leveHuntAt.Value;
+        if (Vector3.Distance(_world.PlayerPosition, at) > InteractReach)
+        {
+            _world.MoveTo(at, false);
+            return true;
+        }
+        // Searched once and again should the first be cut short; a searched stash then counts as done.
+        if (_leveHuntTries >= LeveSearchTriesPerStash)
+        {
+            _leveHuntUsed.Add(at);
+            _leveHuntAt = null;
+            return true;
+        }
+        _leveHuntTries++;
+        _world.StopMoving();
+        _world.TryInteractWithDataId(leve.LeveObject);
+        return true;
+    }
+
+    /// <summary>
+    /// A gathering leve under way: the gatherer is handed the leve's nodes, and the map's circles to
+    /// walk between them, and works until the leve is complete — which <see cref="TickBattleLeve"/>
+    /// sees, and stops it. Done with the leve not complete, it is asked again a few times.
+    /// </summary>
+    /// <summary>
+    /// Everything is gathered: the journal entry reads <see cref="LeveGathered"/>, but the game
+    /// completes the leve — and offers the lift back — only some time later (over a minute on
+    /// Nature Calls). Demeter is not asked again: the nodes are worked out and the bag is full.
+    /// The lift being offered, or the leve leaving the journal, is the leve complete.
+    /// </summary>
+    private void TickLeveGathered(Leves.BattleLeveInfo leve, Leves.LeveJournalEntry? entry, DateTime now)
+    {
+        if (_leveGatheredAt == default)
+        {
+            _leveGatheredAt = now;
+            _world.Log($"Leve \"{leve.Name}\": everything gathered — waiting for the game to complete it.");
+        }
+        if (entry is null || _world.IsAddonVisible("SelectYesno"))
+        {
+            StopLeveGather();
+            _world.Log($"Leve \"{leve.Name}\" complete — " + (entry is null ? "gone from the journal." : "the lift back is offered."));
+            Enter(Phase.Finish);
+            return;
+        }
+        if (now - _leveGatheredAt > LeveCompleteWait)
+            Fail($"everything for the leve \"{leve.Name}\" was gathered, and the game had not completed it {LeveCompleteWait.TotalMinutes:F0} min later");
+    }
+
+    private void TickLeveGather(Leves.BattleLeveInfo leve, Leves.LeveGather gather, DateTime now)
+    {
+        if (OwnGatherer is not { Enabled: true } own)
+        {
+            Fail($"the gathering leve \"{leve.Name}\" is gathered by Demeter, and Demeter is not loaded or is switched off in Odysseus's settings");
+            return;
+        }
+        if (_leveGatherAskedAt != default)
+        {
+            if (now - _leveGatherAskedAt < LeveGatherSettle || own.Busy)
+            {
+                _leveGatherIdleSince = default;
+                return;
+            }
+            if (own.Faulted)
+            {
+                Fail($"Demeter could not gather for the leve \"{leve.Name}\": {own.Status}");
+                return;
+            }
+            if (_leveGatherIdleSince == default)
+                _leveGatherIdleSince = now;
+            if (now - _leveGatherIdleSince < LeveGatherCountWait)
+                return;
+            if (_leveGatherAsks >= LeveGatherAsksMax)
+            {
+                Fail($"Demeter finished {_leveGatherAsks} time(s) and the leve \"{leve.Name}\" is still not complete" +
+                     (own.Status.Length > 0 ? $" — {own.Status}" : string.Empty));
+                return;
+            }
+            _world.Log($"Leve \"{leve.Name}\": Demeter is done and the leve is not complete — asking again.");
+        }
+
+        var markers = _world.LeveMarkers(leve.LeveId, leve.Name);
+        if (markers.Count == 0 && _leveGatherAskedAt == default && now - _leveStartedAt < LeveGatherMarkerWait)
+            return; // the circles come up a moment after Initiate
+        var spots = markers.Count > 0 ? markers : new[] { leve.Start };
+        var count = gather.Count > 0 ? gather.Count : LeveGatherOpenCount;
+        _leveGatherAskedAt = now;
+        _leveGatherIdleSince = default;
+        _leveGatherAsks++;
+        if (!own.StartAt(gather.ItemId, count, gather.ClassJobId, leve.TerritoryId, gather.NodeIds, spots))
+        {
+            _leveGatherAskedAt = default;
+            Fail($"Demeter would not gather for the leve \"{leve.Name}\" — it needs Demeter 0.1.25 or later; see Demeter's log");
+            return;
+        }
+        _world.Log($"Leve \"{leve.Name}\": Demeter is gathering " + (gather.Count > 0 ? $"{gather.Count} × {gather.ItemName}" : $"{gather.ItemName} until the leve is complete") +
+                   $" from {gather.NodeIds.Count} node(s), walking {spots.Count} spot(s)" + (markers.Count == 0 ? " (no circles on the map — from where it starts)." : "."));
+    }
+
+    /// <summary>The gatherer asked for a gathering leve, told to stop.</summary>
+    private void StopLeveGather()
+    {
+        if (_leveGatherAskedAt == default)
+            return;
+        _leveGatherAskedAt = default;
+        OwnGatherer?.Stop();
+    }
+
+    private void TickLeveInitiate(Leves.BattleLeveInfo leve, DateTime now)
+    {
+        // Initiate can ask first — "Your home point is not set to an aetheryte in this area ... you
+        // will automatically abandon the duty. Proceed?" A question raised by our own press is one
+        // the press already answered: yes.
+        if (_leveInitiatePressedAt != default && _world.IsAddonVisible("SelectYesno"))
+        {
+            if (now - _leveLastPress >= LevePressGap)
+            {
+                _leveLastPress = now;
+                _leveInitiatePressedAt = now;   // the difficulty window's wait starts from the answer
+                _world.Log($"Leve \"{leve.Name}\": answering yes to \"{_world.YesNoPrompt()}\".");
+                _world.SelectYesNo(true);
+            }
+            return;
+        }
+        if (_world.IsAddonVisible("GuildLeveDifficulty"))
+        {
+            if (now - _leveLastPress >= LevePressGap && _world.ConfirmLeveDifficulty())
+            {
+                _leveLastPress = now;
+                if (!_leveDifficultyPressed)
+                    _world.Log($"Leve \"{leve.Name}\": taking the difficulty offered.");
+                _leveDifficultyPressed = true;
+            }
+            return;
+        }
+        // The difficulty window closing behind the press is the leve under way; so is an Initiate
+        // that brought no window at all, given a moment for one.
+        var noWindowCame = _leveInitiatePressedAt != default && now - _leveInitiatePressedAt > LeveNoDifficultyWait
+                           && !_world.IsAddonVisible("JournalDetail");
+        if (_leveDifficultyPressed || noWindowCame)
+        {
+            _leveStarted = true;
+            _leveStartedAt = now;
+            _leveLastTarget = now;
+            _world.Log($"Leve \"{leve.Name}\" initiated" + (noWindowCame && !_leveDifficultyPressed ? " (no difficulty window came)" : string.Empty) +
+                       (leve.Gather is not null ? " — gathering." : " — fighting its targets."));
+            return;
+        }
+
+        if (now - _phaseStart > LeveInitiateMax)
+        {
+            Fail($"the leve \"{leve.Name}\" could not be initiated from {Fmt(_world.PlayerPosition)}" +
+                 (_leveGreyedSaid ? " — Initiate stayed greyed out" : string.Empty));
+            return;
+        }
+        // Pressed, and the journal still up with no difficulty window behind it: the press did nothing.
+        if (_leveInitiatePressedAt != default && now - _leveInitiatePressedAt > LeveNoDifficultyWait)
+            _leveInitiatePressedAt = default;
+        if (_leveInitiatePressedAt != default || now - _leveLastPress < LevePressGap)
+            return;
+
+        switch (_world.PressLeveInitiate())
+        {
+            case Leves.LeveInitiate.Pressed:
+                _leveLastPress = now;
+                _leveInitiatePressedAt = now;
+                _world.Log($"Leve \"{leve.Name}\": pressed Initiate.");
+                break;
+            case Leves.LeveInitiate.Disabled:
+                if (!_leveGreyedSaid)
+                {
+                    _leveGreyedSaid = true;
+                    _world.Log($"Leve \"{leve.Name}\": Initiate is greyed out at {Fmt(_world.PlayerPosition)}, {Vector3.Distance(_world.PlayerPosition, leve.Start):F1}y from the start.");
+                }
+                break;
+            default:
+                if (now - _leveLastOpen >= LeveOpenGap)
+                {
+                    _leveLastOpen = now;
+                    _world.OpenLeveInJournal(leve.LeveId);
+                }
+                break;
+        }
+    }
+
     private void TickCombat(QuestStep step, DateTime now)
     {
         CommandAi(true);
@@ -5477,6 +6265,7 @@ public sealed class StepExecutor
 
     private StepStatus Fail(string reason)
     {
+        StopLeveGather();
         _world.StopMoving();
         _world.ReleaseDialogue();
         ReleaseCombatHold();

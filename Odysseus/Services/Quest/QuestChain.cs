@@ -24,8 +24,8 @@ public sealed record ChainPlan(
     public bool IsRunnable => !AlreadyDone && Steps.Count > 0 && MissingPaths.Count == 0 && Unobtainable.Count == 0;
 
     public string Summary => AlreadyDone ? "already done"
-        : Steps.Count == 0 ? "nothing to run"
         : Unobtainable.Count > 0 ? $"{Unobtainable.Count} quest(s) unobtainable on this character"
+        : Steps.Count == 0 ? "nothing to run"
         : MissingPaths.Count > 0 ? $"{Steps.Count} quests, {MissingPaths.Count} without a path"
         : Steps.Count == 1 ? "1 quest" : $"{Steps.Count} quests";
 }

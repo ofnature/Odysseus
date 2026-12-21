@@ -253,6 +253,18 @@ public sealed class OdysseusConfig : IPluginConfiguration, Services.Run.IRunPoli
     public Dictionary<ulong, Dictionary<uint, ushort>> RefusedAttunes { get; set; } = new();
 
     /// <summary>
+    /// Leve levelling, per character (content id): which crafters to level and how far. Per character
+    /// because every client launched from one XIVLauncher shares this file.
+    /// </summary>
+    public Dictionary<ulong, LeveLevelingSettings> LeveLeveling { get; set; } = new();
+
+    /// <summary>
+    /// What each levemete's list was seen to hold (levemete ENpc id → leve ids). The sheets do not
+    /// say which levemete gives a crafting leve out; the run learns it here, for every character.
+    /// </summary>
+    public Dictionary<uint, List<ushort>> LeveOffers { get; set; } = new();
+
+    /// <summary>
     /// Keep the chocobo companion summoned while running, feeding it a Gysahl Green whenever the
     /// timer runs low. Does nothing until "My Little Chocobo" is done, and never spends a green in
     /// a city or a duty, where the companion is not allowed anyway.
@@ -338,4 +350,23 @@ public sealed class OdysseusConfig : IPluginConfiguration, Services.Run.IRunPoli
 
     /// <summary>Show the debug section and verbose step logging.</summary>
     public bool DebugMode { get; set; }
+}
+
+/// <summary>What one character levels with crafting leves.</summary>
+public sealed class LeveLevelingSettings
+{
+    /// <summary>ClassJob rows of the crafters to level.</summary>
+    public List<uint> Jobs { get; set; } = [];
+
+    /// <summary>Stop levelling a class once it reaches this.</summary>
+    public int TargetLevel { get; set; } = 50;
+
+    /// <summary>Go on doing leves, for gil, with classes that have reached the target.</summary>
+    public bool KeepGoing { get; set; }
+
+    /// <summary>Allowances never to spend.</summary>
+    public int AllowanceReserve { get; set; }
+
+    /// <summary>The items are made and handed in high quality, which pays double.</summary>
+    public bool HighQuality { get; set; } = true;
 }

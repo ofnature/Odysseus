@@ -34,6 +34,7 @@ public sealed record MainWindowDeps(
     Action OpenDebug,
     Action OpenTribes,
     Action OpenDeliveries,
+    Action OpenLeves,
     Action OpenJournal,
     Action<ushort> OpenEditor,
     Func<uint?> TargetDataId,
@@ -418,6 +419,9 @@ public sealed class MainWindow : OdysseusWindow
         if (OdysseusTheme.IconButton("deliveries", FontAwesomeIcon.Box,
                 "Custom deliveries, this week's bonuses and the scrip cap.", sq)) _d.OpenDeliveries();
         OdysseusTheme.FlowSameLine(sq.X);
+        if (OdysseusTheme.IconButton("leves", FontAwesomeIcon.Scroll,
+                "Crafting leves — what levelling would take, and the levemetes to unlock.", sq)) _d.OpenLeves();
+        OdysseusTheme.FlowSameLine(sq.X);
         if (OdysseusTheme.IconButton("journal", FontAwesomeIcon.Book,
                 "Journal — find a quest line and queue its chain.", sq)) _d.OpenJournal();
 
@@ -592,6 +596,9 @@ public sealed class MainWindow : OdysseusWindow
         ImGui.SameLine();
         if (ImGui.Button("Deliveries##qa", h)) _d.OpenDeliveries();
         if (ImGui.IsItemHovered()) ImGui.SetTooltip("Custom deliveries, this week's bonuses and the scrip cap.");
+        ImGui.SameLine();
+        if (ImGui.Button("Leves##qa", h)) _d.OpenLeves();
+        if (ImGui.IsItemHovered()) ImGui.SetTooltip("Crafting leves — what levelling would take, and the levemetes to unlock.");
         ImGui.SameLine();
         if (ImGui.Button("Journal##qa", h)) _d.OpenJournal();
         if (ImGui.IsItemHovered()) ImGui.SetTooltip("Every quest line, grouped as the journal groups it. Queue a chain.");

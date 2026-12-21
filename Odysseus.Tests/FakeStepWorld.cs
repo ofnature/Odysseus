@@ -327,6 +327,16 @@ public sealed class FakeStepWorld : IStepWorld, IConditionWorld
 
     public void FaceDataId(uint dataId) => Calls.Add($"Face {dataId}");
 
+    /// <summary>Extra objects of one data id beyond the one in <see cref="Positions"/>.</summary>
+    public Dictionary<uint, List<Vector3>> MorePositions { get; } = new();
+    public IReadOnlyList<Vector3> PositionsOfDataId(uint dataId)
+        => !Spawned.Contains(dataId) ? []
+            : [Positions.GetValueOrDefault(dataId, PlayerPosition), .. MorePositions.GetValueOrDefault(dataId, [])];
+    public bool TryTargetDataIdAt(uint dataId, Vector3 near)
+    {
+        Calls.Add($"TargetAt {dataId} {near.X:F0},{near.Z:F0}");
+        return Spawned.Contains(dataId);
+    }
     public bool TryInteractWithDataId(uint dataId)
     {
         Calls.Add($"Interact {dataId}");
@@ -612,6 +622,62 @@ public sealed class FakeStepWorld : IStepWorld, IConditionWorld
     public void EquipRecommendedGear() => Calls.Add("EquipGear");
 
     public bool IsAddonVisible(string name) => VisibleAddons.Contains(name);
+
+    // ── Battle leves ──
+    public Dictionary<ushort, Odysseus.Services.Leves.BattleLeveInfo> TrialLeves { get; } = new();
+    public Odysseus.Services.Leves.BattleLeveInfo? TrialLeveOf(ushort questId) => TrialLeves.TryGetValue(questId, out var leve) ? leve : null;
+    public Dictionary<ushort, Odysseus.Services.Leves.LeveJournalEntry> LeveJournal { get; } = new();
+    public Odysseus.Services.Leves.LeveJournalEntry? LeveInJournal(ushort leveId) => LeveJournal.TryGetValue(leveId, out var entry) ? entry : null;
+    public HashSet<ushort> CompletedLeves { get; } = [];
+    public bool IsLeveComplete(ushort leveId) => CompletedLeves.Contains(leveId);
+    public bool OpenLeveInJournal(ushort leveId)
+    {
+        Calls.Add($"OpenLeve {leveId}");
+        VisibleAddons.Add("JournalDetail");
+        return true;
+    }
+    /// <summary>Whether Initiate is pressable — false is standing outside the leve's start.</summary>
+    public bool InitiateEnabled { get; set; } = true;
+    public Odysseus.Services.Leves.LeveInitiate PressLeveInitiate()
+    {
+        if (!VisibleAddons.Contains("JournalDetail")) return Odysseus.Services.Leves.LeveInitiate.NoWindow;
+        if (!InitiateEnabled) return Odysseus.Services.Leves.LeveInitiate.Disabled;
+        Calls.Add("Initiate");
+        VisibleAddons.Remove("JournalDetail");
+        VisibleAddons.Add("GuildLeveDifficulty");
+        return Odysseus.Services.Leves.LeveInitiate.Pressed;
+    }
+    public bool ConfirmLeveDifficulty()
+    {
+        if (!VisibleAddons.Remove("GuildLeveDifficulty")) return false;
+        Calls.Add("LeveDifficulty");
+        return true;
+    }
+    public List<Vector3> LeveMarkerSpots { get; } = [];
+    public IReadOnlyList<Vector3> LeveMarkers(ushort leveId, string leveName) => LeveMarkerSpots;
+    /// <summary>One answer per look: whether something was going for the escort's charge.</summary>
+    public Queue<bool> ChargeAttackers { get; } = new();
+    public bool AttackEnemyTargeting(uint baseId, float radius)
+    {
+        Calls.Add($"DefendCharge {baseId}");
+        return ChargeAttackers.Count > 0 && ChargeAttackers.Dequeue();
+    }
+    public bool IsLeveListOpen { get; set; }
+    public ushort LeveShownInList { get; set; }
+    public void SelectLeveInList(ushort leveId) { Calls.Add($"SelectLeve {leveId}"); LeveShownInList = leveId; }
+    public void AcceptLeveInList(ushort leveId)
+    {
+        Calls.Add($"AcceptLeve {leveId}");
+        LeveJournal[leveId] = new Odysseus.Services.Leves.LeveJournalEntry(0, 0);
+    }
+    public void CloseLeveList() { Calls.Add("CloseLeveList"); IsLeveListOpen = false; IsOccupied = false; }
+    /// <summary>One answer per attack: whether a marked target was there to engage.</summary>
+    public Queue<bool> LeveTargets { get; } = new();
+    public bool AttackNearestLeveTarget(float radius, uint except = 0)
+    {
+        Calls.Add("AttackLeveTarget");
+        return LeveTargets.Count > 0 && LeveTargets.Dequeue();
+    }
     public void SelectYesNo(bool yes) => Calls.Add($"YesNo {yes}");
     public string YesNoPromptText { get; set; } = string.Empty;
     public string YesNoPrompt() => YesNoPromptText;

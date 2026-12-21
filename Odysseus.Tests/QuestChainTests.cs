@@ -114,4 +114,13 @@ public class QuestChainTests
         planner.Queue(40, "Test society");
         Assert.Equal(4, priority.Count);
     }
+
+    [Fact]
+    public void A_target_the_character_can_never_take_says_so_rather_than_nothing_to_run()
+    {
+        // Leves of Bentbranch on a character who started in Ul'dah: the target itself is out of reach.
+        var plan = new ChainPlan([], false, [], [220]);
+        Assert.False(plan.IsRunnable);
+        Assert.Equal("1 quest(s) unobtainable on this character", plan.Summary);
+    }
 }

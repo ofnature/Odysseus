@@ -1338,7 +1338,7 @@ public sealed unsafe class GameStepWorld : IStepWorld, IConditionWorld, IChocobo
                     level = state->ClassJobLevels[job.ExpArrayIndex];
                 if (level == 0) continue; // the class is not unlocked on this character
 
-                result.Add(new GearsetInfo(i, entry->ClassJob, job.ClassJobParent.RowId, level, KindOf(job)));
+                result.Add(new GearsetInfo(i, entry->ClassJob, job.ClassJobParent.RowId, level, KindOf(job), job.IsLimitedJob));
             }
         }
         catch (Exception ex)
@@ -1891,6 +1891,19 @@ public sealed unsafe class GameStepWorld : IStepWorld, IConditionWorld, IChocobo
         }
     }
 
+    public IReadOnlyList<Vector3> PositionsOfDataId(uint dataId)
+        => _objectTable.Where(o => o.BaseId == dataId && o.IsTargetable).Select(o => o.Position).ToList();
+
+    public bool TryTargetDataIdAt(uint dataId, Vector3 near)
+    {
+        var target = _objectTable.Where(o => o.BaseId == dataId && o.IsTargetable)
+            .OrderBy(o => Vector3.Distance(o.Position, near)).FirstOrDefault();
+        if (target is null)
+            return false;
+        SetTarget(target);
+        return true;
+    }
+
     public bool TryInteractWithDataId(uint dataId)
     {
         var target = NearestWithDataId(dataId);
@@ -1957,6 +1970,253 @@ public sealed unsafe class GameStepWorld : IStepWorld, IConditionWorld, IChocobo
         }
 
         Interact(target); // interacting with a hostile is "engage"; Daedalus takes it from there
+        return true;
+    }
+
+    // ── Battle leves ──
+
+    /// <summary>The nameplate icon the game hangs over a leve's targets (the one Battlevest keys on too).</summary>
+    private const uint LeveTargetIcon = 71244;
+
+    /// <summary>The leve difficulty window's start button.</summary>
+    private const uint LeveDifficultyStartNode = 7;
+
+    /// <summary>AgentQuestJournal's type for a levequest.</summary>
+    private const uint JournalLeveType = 2;
+
+    private readonly Dictionary<ushort, Leves.BattleLeveInfo?> _trialLeves = new();
+    private Leves.LeveWorld? _leveList;
+
+    /// <summary>The levemete's list, driven the way the crafting-leve run drives it.</summary>
+    private Leves.LeveWorld LeveList => _leveList ??= new Leves.LeveWorld(_gameGui, _data, _log);
+
+    /// <summary>How many of its markers matched each leve when they were last written to the log.</summary>
+    private readonly Dictionary<ushort, int> _leveMarkersDumped = [];
+
+    public IReadOnlyList<Vector3> LeveMarkers(ushort leveId, string leveName)
+    {
+        var found = new List<Vector3>();
+        try
+        {
+            var territory = (ushort)TerritoryId;
+            var seen = new List<string>();
+            void Read(FFXIVClientStructs.FFXIV.Client.Game.UI.MapMarkerData* m)
+            {
+                if (m == null || m->TerritoryTypeId != territory)
+                    return;
+                var tip = m->TooltipString != null ? m->TooltipString->ToString() : string.Empty;
+                seen.Add($"icon {m->IconId} objective {m->ObjectiveId} level {m->LevelId} at {m->Position.X:F0},{m->Position.Y:F0},{m->Position.Z:F0} r{m->Radius:F0} \"{tip}\"");
+                if (m->ObjectiveId == leveId || (tip.Length > 0 && tip.Contains(leveName, StringComparison.OrdinalIgnoreCase)))
+                    if (!found.Any(f => Vector3.Distance(f, m->Position) < 1f))
+                        found.Add(m->Position);
+            }
+            var hud = FFXIVClientStructs.FFXIV.Client.UI.Agent.AgentHUD.Instance();
+            if (hud != null)
+                foreach (ref var m in hud->MapMarkers.AsSpan())
+                    fixed (FFXIVClientStructs.FFXIV.Client.Game.UI.MapMarkerData* p = &m) Read(p);
+            var map = FFXIVClientStructs.FFXIV.Client.UI.Agent.AgentMap.Instance();
+            if (map != null)
+                foreach (ref var m in map->EventMarkers.AsSpan())
+                    fixed (FFXIVClientStructs.FFXIV.Client.Game.UI.MapMarkerData* p = &m) Read(p);
+            // Which markers a leve's locations are is read here, not known: the first look says all of
+            // them, and so does any look that finds a different number (a destination appearing).
+            if (!_leveMarkersDumped.TryGetValue(leveId, out var before) || before != found.Count)
+            {
+                _leveMarkersDumped[leveId] = found.Count;
+                _log($"Leve {leveId} map markers in territory {territory}: {found.Count} match of {seen.Count} — " + string.Join(" | ", seen));
+            }
+        }
+        catch (Exception ex)
+        {
+            _log($"Reading the leve's map markers failed: {ex.Message}");
+        }
+        return found;
+    }
+
+    public bool AttackEnemyTargeting(uint baseId, float radius)
+    {
+        var player = _objectTable.LocalPlayer;
+        if (player is null)
+            return false;
+        var charge = _objectTable.Where(o => o.BaseId == baseId)
+            .OrderBy(o => Vector3.Distance(o.Position, player.Position)).FirstOrDefault();
+        if (charge is null)
+            return false;
+
+        var target = _objectTable
+            .Where(o => o.ObjectKind == ObjectKind.BattleNpc && o.BaseId != baseId)
+            .Where(IsAttackable)
+            .Where(o => o.TargetObjectId == charge.GameObjectId)
+            .Where(o => Vector3.Distance(o.Position, player.Position) <= radius)
+            .OrderBy(o => Vector3.Distance(o.Position, charge.Position))
+            .FirstOrDefault();
+        if (target is null)
+            return false;
+
+        if (target.GameObjectId != _leveTarget)
+        {
+            _leveTarget = target.GameObjectId;
+            _log($"{target.Name.TextValue} ({target.BaseId}) is going for {charge.Name.TextValue} — taking it on.");
+        }
+        SetTarget(target);
+        if (Vector3.Distance(target.Position, player.Position) > StepExecutor.InteractReach)
+        {
+            if (!IsTravelBusy)
+                _vnav.MoveTo(target.Position, false);
+            return true;
+        }
+        Interact(target);
+        return true;
+    }
+
+    public bool IsLeveListOpen => LeveList.IsLeveListOpen;
+    public ushort LeveShownInList => LeveList.SelectedLeve;
+    public void SelectLeveInList(ushort leveId) => LeveList.SelectLeve(leveId);
+    public void AcceptLeveInList(ushort leveId) => LeveList.AcceptLeve(leveId);
+    public void CloseLeveList() => LeveList.CloseLeveList();
+    private ulong _leveTarget;
+
+    public Leves.BattleLeveInfo? TrialLeveOf(ushort questId)
+    {
+        if (_trialLeves.TryGetValue(questId, out var known))
+            return known;
+        Leves.BattleLeveInfo? found = null;
+        try
+        {
+            // The unlock quest names its leve in a script parameter, as the leve catalogue reads it.
+            if (_data.GetExcelSheet<Lumina.Excel.Sheets.Quest>().GetRowOrDefault(Quest.QuestCatalog.RowIdBase + questId) is { } quest)
+                foreach (var param in quest.QuestParams)
+                {
+                    if (param.ScriptInstruction.ExtractText() != "LEVE"
+                        || _data.GetExcelSheet<Leve>().GetRowOrDefault(param.ScriptArg) is not { } leve
+                        || leve.LevelStart.ValueNullable is not { } start
+                        || _data.GetExcelSheet<BattleLeve>().GetRowOrDefault(leve.DataId.RowId) is not { } battle)
+                        continue;
+                    var mete = leve.LevelLevemete.ValueNullable;
+                    var bait = battle.LeveData.FirstOrDefault(d => d.BNpcName.RowId == 0 && d.BaseID.RowId != 0);
+                    var drop = battle.LeveData.FirstOrDefault(d => d.ItemsInvolved.RowId != 0);
+                    found = new Leves.BattleLeveInfo((ushort)leve.RowId, leve.Name.ExtractText(), (int)battle.Rule.RowId,
+                        start.Territory.RowId, new Vector3(start.X, start.Y, start.Z),
+                        mete?.Object.RowId ?? 0, mete?.Territory.RowId ?? 0, mete is { } m ? new Vector3(m.X, m.Y, m.Z) : default,
+                        battle.Rule.RowId == 9 ? battle.LeveData[0].BaseID.RowId : 0,
+                        battle.Rule.RowId is 11 or 6 ? bait.BaseID.RowId : 0, battle.Rule.RowId == 11 ? drop.ItemsInvolved.RowId : 0,
+                        battle.Rule.RowId == 11 ? drop.ItemsInvolvedQty : 0);
+                    break;
+                }
+        }
+        catch (Exception ex)
+        {
+            _log($"Reading quest {questId}'s trial leve failed: {ex.Message}");
+        }
+        return _trialLeves[questId] = found;
+    }
+
+    public Leves.LeveJournalEntry? LeveInJournal(ushort leveId)
+    {
+        var quests = QuestManager.Instance();
+        if (quests == null || leveId == 0)
+            return null;
+        foreach (ref readonly var work in quests->LeveQuests)
+            if (work.LeveId == leveId)
+                return new Leves.LeveJournalEntry(work.Sequence, work.Flags);
+        return null;
+    }
+
+    public bool IsLeveComplete(ushort leveId)
+    {
+        var quests = QuestManager.Instance();
+        return quests != null && leveId != 0 && quests->IsLevequestComplete(leveId);
+    }
+
+    public bool OpenLeveInJournal(ushort leveId)
+    {
+        try
+        {
+            var agent = FFXIVClientStructs.FFXIV.Client.UI.Agent.AgentQuestJournal.Instance();
+            if (agent == null)
+                return false;
+            agent->OpenForQuest(leveId, JournalLeveType);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _log($"Opening leve {leveId} in the journal failed: {ex.Message}");
+            return false;
+        }
+    }
+
+    public Leves.LeveInitiate PressLeveInitiate()
+    {
+        try
+        {
+            var addon = _gameGui.GetAddonByName("JournalDetail");
+            if (addon.IsNull || !addon.IsVisible)
+                return Leves.LeveInitiate.NoWindow;
+            var journal = (FFXIVClientStructs.FFXIV.Client.UI.AddonJournalDetail*)addon.Address;
+            var button = journal->InitiateButton;
+            if (button == null || !button->OwnerNode->AtkResNode.IsVisible())
+                return Leves.LeveInitiate.NoWindow;
+            if (!button->IsEnabled)
+                return Leves.LeveInitiate.Disabled;
+            return AtkClick.Button(&journal->AtkUnitBase, button) ? Leves.LeveInitiate.Pressed : Leves.LeveInitiate.NoWindow;
+        }
+        catch (Exception ex)
+        {
+            _log($"Leve Initiate press failed: {ex.Message}");
+            return Leves.LeveInitiate.NoWindow;
+        }
+    }
+
+    public bool ConfirmLeveDifficulty()
+    {
+        try
+        {
+            var addon = _gameGui.GetAddonByName("GuildLeveDifficulty");
+            if (addon.IsNull || !addon.IsVisible)
+                return false;
+            var unit = (AtkUnitBase*)addon.Address;
+            var button = unit->GetComponentButtonById(LeveDifficultyStartNode);
+            if (button == null || !button->IsEnabled)
+                return false;
+            return AtkClick.Button(unit, button);
+        }
+        catch (Exception ex)
+        {
+            _log($"Leve difficulty press failed: {ex.Message}");
+            return false;
+        }
+    }
+
+    public bool AttackNearestLeveTarget(float radius, uint except = 0)
+    {
+        var player = _objectTable.LocalPlayer;
+        if (player is null)
+            return false;
+
+        var target = _objectTable
+            .Where(o => o.ObjectKind == ObjectKind.BattleNpc)
+            .Where(IsAttackable)
+            .Where(o => ((FFXIVClientStructs.FFXIV.Client.Game.Character.Character*)o.Address)->NamePlateIconId == LeveTargetIcon)
+            .Where(o => except == 0 || o.BaseId != except)
+            .Where(o => Vector3.Distance(o.Position, player.Position) <= radius)
+            .OrderBy(o => Vector3.Distance(o.Position, player.Position))
+            .FirstOrDefault();
+        if (target is null)
+            return false;
+
+        if (target.GameObjectId != _leveTarget)
+        {
+            _leveTarget = target.GameObjectId;
+            _log($"Leve target: {target.Name.TextValue} ({target.BaseId}), {Vector3.Distance(target.Position, player.Position):F0}y away.");
+        }
+        SetTarget(target);
+        if (Vector3.Distance(target.Position, player.Position) > StepExecutor.InteractReach)
+        {
+            if (!IsTravelBusy)
+                _vnav.MoveTo(target.Position, false);
+            return true;
+        }
+        Interact(target);
         return true;
     }
 

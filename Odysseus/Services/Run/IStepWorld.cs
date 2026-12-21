@@ -17,7 +17,8 @@ public enum JobKind
 /// for White Mage — and is what lets a step asking for "Conjurer" be satisfied by the White Mage
 /// gearset a character past level 30 actually has.
 /// </summary>
-public sealed record GearsetInfo(int Id, uint ClassJobId, uint ParentClassJobId, int Level, JobKind Kind);
+/// <param name="Limited">A limited job (Blue Mage, Beastmaster): combat, but not what "any Disciple of War or Magic" takes.</param>
+public sealed record GearsetInfo(int Id, uint ClassJobId, uint ParentClassJobId, int Level, JobKind Kind, bool Limited = false);
 
 /// <summary>One base material a craft is short of, after the recipe tree has been walked to the bottom.</summary>
 public sealed record MaterialShortfall(uint ItemId, string Name, int Missing);
@@ -429,8 +430,66 @@ public interface IStepWorld
 
     bool TryInteractWithDataId(uint dataId);
 
+    /// <summary>Where every targetable object with this data id stands — several bait spots, say.</summary>
+    System.Collections.Generic.IReadOnlyList<Vector3> PositionsOfDataId(uint dataId);
+
+    /// <summary>Target the object of this data id standing nearest <paramref name="near"/>.</summary>
+    bool TryTargetDataIdAt(uint dataId, Vector3 near);
+
     /// <summary>Targets and engages the nearest attackable object whose data id is in <paramref name="dataIds"/> (any, if empty). False when none within radius.</summary>
     bool AttackNearestEnemy(System.Collections.Generic.IReadOnlyCollection<uint> dataIds, float radius);
+
+    // ── Battle leves ──
+
+    /// <summary>The battle leve the quest has the character complete — a levemete unlock quest's trial leve — or null.</summary>
+    Leves.BattleLeveInfo? TrialLeveOf(ushort questId);
+
+    /// <summary>The leve's entry in the journal, or null when it is not there.</summary>
+    Leves.LeveJournalEntry? LeveInJournal(ushort leveId);
+
+    bool IsLeveComplete(ushort leveId);
+
+    /// <summary>Open the journal on the leve, for its Initiate button.</summary>
+    bool OpenLeveInJournal(ushort leveId);
+
+    /// <summary>Press Initiate in the journal's detail window.</summary>
+    Leves.LeveInitiate PressLeveInitiate();
+
+    /// <summary>Start the leve at the difficulty the window offers. False when the window is not up.</summary>
+    bool ConfirmLeveDifficulty();
+
+    /// <summary>
+    /// Where the map marks the leve's locations in this zone — the circles a Round leve sends the
+    /// character between. Empty when the map shows none.
+    /// </summary>
+    System.Collections.Generic.IReadOnlyList<Vector3> LeveMarkers(ushort leveId, string leveName);
+
+    /// <summary>
+    /// Targets and engages the nearest enemy that has the object with this base id as its target —
+    /// mobs going for an escort's charge, which nothing marks and the character is not fighting.
+    /// False when none is within the radius.
+    /// </summary>
+    bool AttackEnemyTargeting(uint baseId, float radius);
+
+    /// <summary>The levemete's leve list is up, with its detail pane.</summary>
+    bool IsLeveListOpen { get; }
+
+    /// <summary>The leve the list's detail pane is showing, 0 for none.</summary>
+    ushort LeveShownInList { get; }
+
+    void SelectLeveInList(ushort leveId);
+
+    /// <summary>Press Accept on the detail pane for the leve it is showing.</summary>
+    void AcceptLeveInList(ushort leveId);
+
+    void CloseLeveList();
+
+    /// <summary>
+    /// Targets and engages the nearest enemy the game marks as a leve target, other than
+    /// <paramref name="except"/> (an escort's charge, which may wear the mark too). False when none
+    /// is within the radius.
+    /// </summary>
+    bool AttackNearestLeveTarget(float radius, uint except = 0);
 
     /// <summary>The nearest attackable enemy by this name within the radius — its base id, for <see cref="AttackNearestEnemy"/>.</summary>
     uint? NearestEnemyNamed(string name, float radius);

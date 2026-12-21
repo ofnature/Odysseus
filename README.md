@@ -44,8 +44,8 @@ dotnet build Odysseus.sln -c Release
 | **Charon** | the Esc press that skips a cutscene (TextAdvance is not needed for anything) | cutscenes play in full |
 | **BossMod Reborn** or **Minerva** | solo instanced duties — whichever Settings names | stops at the entrance and waits for you |
 | **Theseus** | full dungeons inside a quest | stops at the entrance and waits for you |
-| **Artisan** | crafting for custom deliveries | the delivery stops and says what to craft |
-| **Demeter** | gathering for quests and custom deliveries (and the gather lists) | hands to GatherBuddy Reborn instead |
+| **Artisan** | crafting for custom deliveries and crafting leves | the delivery or leve run stops and says what to craft |
+| **Demeter** | gathering for quests, custom deliveries and Miner/Botanist leves (and the gather lists) | hands to GatherBuddy Reborn instead |
 | **GatherBuddy Reborn** | gathering when Demeter is not there, or switched off in Settings | the delivery stops and says where to find it |
 | **Daedalus** | combat, and the fleet dashboard relay | fights are yours; no fleet view |
 
@@ -157,6 +157,33 @@ refused** with the numbers, rather than quietly wasting the overflow.
 │   [🛒 Spend]  2 purchase(s) for 900 Purple Crafters' Scrip.         │
 └─────────────────────────────────────────────────────────────────────┘
 ```
+
+### Leves — `/od leves`
+
+Leves, for levelling crafters, Miners and Botanists. Tick the classes, set a target level and how many
+allowances to keep back, and **Start** takes them in order: it picks the leve that pays the most
+experience per allowance at the class's level, has every item made first, takes the leve from its
+levemete, and hands the items to the client — repeating until the next level, then picking again.
+**Test run — one leve** does a single leve end to end. With **Keep going at the target level** ticked,
+classes already there (max level included) go on doing leves once nothing is left to level, choosing
+the one that pays the most gil per allowance.
+
+Miner and Botanist leves are gathered by Demeter (0.1.25 or later) at the leve's own nodes: the run
+takes the leve, initiates it where it starts, waits for the game to complete it and takes the lift back
+to the levemete. The sheets do not say which levemete gives out a crafting leve, so Odysseus tries the
+likeliest and remembers what each levemete's list showed. **Stop after this leve** finishes the leve in
+hand and then stops.
+
+The run stops, with the reason in the window, when materials run out, when the allowances are down
+to the number kept back, or when the only leves left are behind a levemete that is not unlocked.
+
+The levemete table lists every levemete with an **Unlock** button that queues its quest chain, and
+**Unlock all A Realm Reborn** queues every one the character can take. Each of those quests has the
+character complete one battle leve. Odysseus runs the kill, escort, hunt and search leves on the
+character's highest combat class, with Daedalus fighting; for the others the run holds there — do the
+leve, press **Skip**, and it carries on to the hand-in.
+
+Fisher leves, and battle leves other than the unlock quests' own, are not run.
 
 ### Allied Societies — `/od tribes`
 

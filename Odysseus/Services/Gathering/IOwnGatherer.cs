@@ -53,6 +53,14 @@ public interface IOwnGatherer
     /// <summary>Go and get <paramref name="count"/> of it at <paramref name="collectability"/> or better.</summary>
     bool Start(uint itemId, int count, int collectability, uint territoryHint = 0);
 
+    /// <summary>
+    /// Gather <paramref name="itemId"/> from the nodes named, walking the spots named when none is in
+    /// sight: a gathering leve's own nodes, which no atlas places and which stand only while the leve
+    /// is under way. False when it would not begin (or the gatherer cannot do this).
+    /// </summary>
+    bool StartAt(uint itemId, int count, uint classJobId, uint territoryId,
+        System.Collections.Generic.IReadOnlyList<uint> nodeIds, System.Collections.Generic.IReadOnlyList<System.Numerics.Vector3> spots) => false;
+
     /// <summary>Drive it. Whatever started it is responsible for ticking it.</summary>
     void Tick();
 

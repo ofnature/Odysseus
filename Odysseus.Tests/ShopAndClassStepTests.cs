@@ -231,6 +231,20 @@ public class ShopAndClassStepTests
     }
 
     [Fact]
+    public void ConfiguredCombatJob_passes_over_a_higher_limited_job()
+    {
+        var world = new FakeStepWorld { CurrentClassJob = 18 };
+        world.SavedGearsets.Add(new GearsetInfo(0, 21, 3, 62, JobKind.Combat));
+        world.SavedGearsets.Add(new GearsetInfo(1, 36, 0, 80, JobKind.Combat, Limited: true));   // Blue Mage
+        var ex = new StepExecutor(world);
+        ex.Begin(Switch("ConfiguredCombatJob"));
+
+        Assert.Equal(StepStatus.Done, Run(ex, world));
+        Assert.Contains("Gearset 0", world.Calls);
+        Assert.Equal(21u, world.CurrentClassJob);
+    }
+
+    [Fact]
     public void QuestStartJob_switches_back_to_what_the_quest_was_taken_on()
     {
         var world = new FakeStepWorld { CurrentClassJob = 18 };

@@ -9,6 +9,8 @@
 //   dotnet run --project Tools/PathAudit                     the whole library, summary only
 //   dotnet run --project Tools/PathAudit -- --quest 5491     one quest, derived beside recorded
 //   dotnet run --project Tools/PathAudit -- --worst 40       the most bloated paths
+//   dotnet run --project Tools/PathAudit -- --leves          crafting leves, levemetes and their unlock quests (LeveProbe.cs)
+//   dotnet run --project Tools/PathAudit -- --leveissuer GSM 15  crafting leves of a class and level, the columns that might name their levemete (LeveIssuerProbe.cs)
 //
 // It never references the plugin project: building that writes the dev-plugin DLL and reloads
 // a live run.
@@ -36,6 +38,11 @@ var only = Arg("--quest") is { } q ? ushort.Parse(q, CultureInfo.InvariantCultur
 var worst = Arg("--worst") is { } w ? int.Parse(w, CultureInfo.InvariantCulture) : 0;
 
 if (!Directory.Exists(sqpack)) { Console.Error.WriteLine($"No sqpack at {sqpack} — pass --sqpack."); return 1; }
+// The leve probe reads the sheets alone, so it comes before the pack is asked for.
+if (argv.Contains("--leves")) return LeveProbe.Run(new GameData(sqpack));
+if (argv.Contains("--battleleves")) return BattleLeveProbe.Run(new GameData(sqpack));
+if (argv.Contains("--gatherleves")) return GatherLeveProbe.Run(new GameData(sqpack), argv);
+if (argv.Contains("--leveissuer")) return LeveIssuerProbe.Run(new GameData(sqpack), argv);
 if (!File.Exists(pakFile)) { Console.Error.WriteLine($"No pack at {pakFile} — pass --pak."); return 1; }
 
 // ── the recorded library ──
