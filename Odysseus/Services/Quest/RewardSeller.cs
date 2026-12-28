@@ -83,6 +83,9 @@ public sealed class RewardSeller
 
     public bool Busy => _phase != Phase.Idle;
 
+    /// <summary>Everything banked is sold, or was refused.</summary>
+    public bool Finished => !Busy && _ledger.Pending.All(p => _refused.Contains(p.ItemId));
+
     /// <summary>Items the vendor refused this session; retrying them forever helps nobody.</summary>
     private readonly HashSet<uint> _refused = [];
 

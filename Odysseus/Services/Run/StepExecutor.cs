@@ -146,7 +146,9 @@ public sealed class StepExecutor
     /// <summary>How often the gatherer is asked again before the leve is given up on.</summary>
     private const int LeveGatherAsksMax = 3;
     /// <summary>A gathering leve's journal sequence once everything is gathered, before the game completes it.</summary>
-    private const byte LeveGathered = 255;
+    internal const byte LeveGathered = 255;
+    /// <summary>What it went to when Bleeding Them Dry's eight places were worked out and its 32 items were not in the bag.</summary>
+    private const byte LeveGatherLost = 3;
     /// <summary>From everything gathered to the game completing the leve: well over a minute was seen.</summary>
     private static readonly TimeSpan LeveCompleteWait = TimeSpan.FromMinutes(3);
     /// <summary>What a gathering leve that counts locations is asked for: more than any has, so it is the leve completing that stops it.</summary>
@@ -169,6 +171,11 @@ public sealed class StepExecutor
     private static readonly TimeSpan LeveHuntLureWait = TimeSpan.FromSeconds(20);
     /// <summary>A leve circle this close to where the leve starts is the start's own.</summary>
     private const float LeveStartCircle = 50f;
+
+    /// <summary>A gathering leve's places can be close to its start, so only a marker on the start itself is the start's.</summary>
+    private const float LeveStartMark = 2f;
+    /// <summary>A leve's start is a circle of this radius (the Level sheet's, 4 for every one looked at).</summary>
+    private const float LeveStartRadius = 4f;
     /// <summary>How far a leg goes before the charge is called up again.</summary>
     private const float LeveEscortLeg = 15f;
     /// <summary>The charge this close has come up: the next leg can go.</summary>
@@ -395,6 +402,11 @@ public sealed class StepExecutor
     private DateTime _leveGatherIdleSince;
     private int _leveGatherAsks;
     private DateTime _leveGatheredAt;
+    private bool _leveStartGrounded;
+    private int _leveFloorAsks;
+    private const int LeveFloorAsksMax = 3;
+    /// <summary>The leve was complete before it was begun: the game's mark is for ever having done it, so it says nothing of this time.</summary>
+    private bool _leveDoneBefore;
     private bool _leveStarted;
     private DateTime _leveStartedAt;
     private DateTime _leveLastPress;
@@ -566,7 +578,18 @@ public sealed class StepExecutor
     private bool _detourFly;
     private Vector3 _frozenAt;
     private DateTime _frozenSince;
+    /// <summary>Since when the pathing service has not answered, and how long that is waited out.</summary>
+    private DateTime _pathingDownSince;
+    private static readonly TimeSpan PathingOutageWait = TimeSpan.FromSeconds(60);
     private bool _descentRerouted;
+    /// <summary>How low this descent has come, and when it last came lower.</summary>
+    private float _descentLow;
+    private DateTime _descentLowAt;
+    private DateTime _descentPhase;
+    private const int LeveLandingsMax = 3;
+    private const float LeveLandingLevel = 6f;
+    private const float LeveLandingClimb = 8f;
+    private int _leveLandings;
     private bool _groundFallback;
     private bool _lastIssuedFly;
     private bool _wedgeFly;
@@ -577,6 +600,19 @@ public sealed class StepExecutor
     /// <summary>The over-the-top escape has been spent for this step.</summary>
     private bool _overTop;
     private int _frozenStops;
+
+    /// <summary>Mounted, asked to fly and still on the ground this long: something is overhead.</summary>
+    private static readonly TimeSpan TakeoffBlockedAfter = TimeSpan.FromSeconds(8);
+    private static readonly TimeSpan WalkOutLimit = TimeSpan.FromSeconds(15);
+    private const int WalkOutsMax = 3;
+    private TimeSpan _groundedFor;
+    private DateTime _groundedTick;
+    private Vector3 _groundedAt;
+    private int _walkOuts;
+    private DateTime _walkOutAt;
+    /// <summary>The detour under way is a walk to open ground, never flown.</summary>
+    private bool _walkOut;
+
     /// <summary>This detour ends at an aethernet stop, so the game can say when it is done.</summary>
     private bool _detourNeedsShard;
 
@@ -868,6 +904,9 @@ public sealed class StepExecutor
                 _leveGatherIdleSince = default;
                 _leveGatherAsks = 0;
                 _leveGatheredAt = default;
+                _leveStartGrounded = false;
+                _leveFloorAsks = 0;
+                _leveDoneBefore = _world.IsLeveComplete(trial.LeveId);
                 _world.Log((questId != 0 ? $"Quest {questId}: running its trial leve" : "Running the leve") + $" \"{trial.Name}\" ({trial.RuleName}) — going to where it starts, {Fmt(trial.Start)} in territory {trial.TerritoryId}.");
                 step = step.As(StepKind.WalkTo);
                 step.Position = trial.Start;
@@ -991,13 +1030,20 @@ public sealed class StepExecutor
         _detourFly = false;
         _frozenAt = default;
         _frozenSince = default;
+        _pathingDownSince = default;
         _descentRerouted = false;
+        _descentPhase = default;
+        _leveLandings = 0;
         _groundFallback = false;
         _lastIssuedFly = false;
         _wedgeFly = false;
         _overTop = false;
         _farFly = false;
         _frozenStops = 0;
+        _groundedFor = TimeSpan.Zero;
+        _groundedTick = default;
+        _walkOuts = 0;
+        _walkOut = false;
         _inFight = false;
         _fights = 0;
         _skipTeleport = skipTeleport;
@@ -1222,6 +1268,9 @@ public sealed class StepExecutor
         // The same fight hold the walk has, for the phases that walk on their own to something.
         if (_phase is Phase.Attune or Phase.Door or Phase.Lift or Phase.Interact && HoldForFight(step, now))
             return Status;
+
+        if (_battleLeve is not null && !_leveStarted && !_leveStartGrounded)
+            GroundLeveStart(step);
 
         switch (_phase)
         {
@@ -1928,18 +1977,6 @@ public sealed class StepExecutor
             return Phase.Teleport;
         }
 
-        // Same zone, a city, no shortcut in the path, and the mark across it: the aethernet. The
-        // Disciple of the Hand quests walked Ul'dah end to end one way and hopped it back, because
-        // only the return step named a shard.
-        if (_world.TerritoryId == step.TerritoryId && step.AethernetShortcut is null && !TravelsNowhere(step)
-            && !_skipTeleport && !_world.IsRidingVehicle && step.Position is { } cityGoal
-            && _world.CityHop(step.TerritoryId, _world.PlayerPosition, cityGoal) is { } shard)
-        {
-            _world.Log($"The mark is {Vector3.Distance(_world.PlayerPosition, cityGoal):F0}y across the city — hopping to {shard} on the aethernet.");
-            _autoAethernet = shard;
-            return BeginAethernet();
-        }
-
         if (step.TerritoryId == 0 || _world.TerritoryId == step.TerritoryId || TravelsNowhere(step))
             return NextAfterTeleport();
 
@@ -2016,6 +2053,19 @@ public sealed class StepExecutor
     {
         if (!_hopSkipped && AethernetDestination is { } hop && WorthHopping(hop))
             return BeginAethernet();
+
+        // In a city with no hop chosen, and the mark across it: the aethernet. The Disciple of the
+        // Hand quests walked Ul'dah end to end one way and hopped it back, because only the return
+        // step named a shard. Asked here, so that it is asked after a teleport into the city as well.
+        var step = _step!;
+        if (!_hopSkipped && AethernetDestination is null && _world.TerritoryId == step.TerritoryId && !TravelsNowhere(step)
+            && !_skipTeleport && !_world.IsRidingVehicle && step.Position is { } cityGoal
+            && _world.CityHop(step.TerritoryId, _world.PlayerPosition, cityGoal) is { } shard)
+        {
+            _world.Log($"The mark is {Vector3.Distance(_world.PlayerPosition, cityGoal):F0}y across the city — hopping to {shard} on the aethernet.");
+            _autoAethernet = shard;
+            return BeginAethernet();
+        }
         return NextAfterTravel();
     }
 
@@ -2539,6 +2589,59 @@ public sealed class StepExecutor
         return Phase.ItemUse;
     }
 
+    /// <summary>
+    /// Under a roof the mount never leaves the ground. Beside Whitebrim's levemete (2026-12-21) the
+    /// pathing plugin re-pathed every two seconds, which kept the frozen clock at zero, and the leg
+    /// ran out of tries where it stood. This clock runs through the re-paths; when it is up, the leg
+    /// walks to open ground and flies from there. True when it has taken the tick.
+    /// </summary>
+    private bool WalkOutToTakeOff(Vector3? detour, Vector3 target, DateTime now)
+    {
+        if (_walkOut)
+        {
+            if (now - _walkOutAt <= WalkOutLimit && _moveRetries < MaxMoveRetries)
+                return false;
+            _world.Log("Could not walk to open ground — trying from here again.");
+            _world.StopMoving();
+            _walkOut = false;
+            _detourTo = null;
+            _moveRetries = 0;
+            _lastMoveIssue = default;
+            return true;
+        }
+
+        var since = now - _groundedTick;
+        _groundedTick = now;
+        if (detour is not null || !_lastIssuedFly || !_world.IsMounted || _world.IsInFlight || _world.IsDiving
+            || Vector3.Distance(_world.PlayerPosition, _groundedAt) > StallMoveProgress)
+        {
+            _groundedAt = _world.PlayerPosition;
+            _groundedFor = TimeSpan.Zero;
+            return false;
+        }
+        if (!_world.IsCasting && !_world.IsTravelBusy && !_world.IsPathfinding && since < TimeSpan.FromSeconds(1))
+            _groundedFor += since;
+        if (_groundedFor < TakeoffBlockedAfter || _walkOuts >= WalkOutsMax)
+            return false;
+
+        _groundedFor = TimeSpan.Zero;
+        if (OpenGround.By(_world, _world.PlayerPosition, [8f, 14f], WrongFloor, _walkOuts++) is not { } spot)
+            return false;
+        _world.Log($"The mount cannot take off at {Fmt(_world.PlayerPosition)} — walking to open ground at {Fmt(spot)} and flying to {Fmt(target)} from there.");
+        _world.StopMoving();
+        _walkOut = true;
+        _walkOutAt = now;
+        _detourTo = spot;
+        _detourThen = Phase.Move;
+        _detourTolerance = ArrivalSlack;
+        _detourNudged = true;   // by the mesh, never straight at it: there may be a wall between
+        _detourNeedsShard = false;
+        _detourFly = false;
+        _moveRetries = 0;
+        _lastMoveIssue = default;
+        return true;
+    }
+
     /// <summary>Ask to get off the mount, and go to <paramref name="then"/> once we are actually off it.</summary>
     private Phase BeginDismount(Phase then)
     {
@@ -2575,8 +2678,36 @@ public sealed class StepExecutor
         // yalms under his feet, the dismount fell for thirty seconds and then faulted. Abort a
         // descent that is not landing and fly over the step's own business point — the object,
         // or the mark — to come down where a floor exists.
-        if (_world.IsMounted && _world.IsInFlight && !_descentRerouted && _world.CanFlyHere
-            && now - _phaseStart > BlockedDescentAfter)
+        // Not landing means no longer coming down: a long descent, under a leve's start hung in the
+        // air for one, is only long.
+        if (_descentPhase != _phaseStart || _world.PlayerPosition.Y < _descentLow - 0.5f)
+        {
+            _descentPhase = _phaseStart;
+            _descentLow = _world.PlayerPosition.Y;
+            _descentLowAt = now;
+        }
+        var descentStuck = _world.IsMounted && _world.IsInFlight && _world.CanFlyHere && now - _descentLowAt > BlockedDescentAfter;
+        // A leve starts anywhere in a wide circle, so a start on a slope no mount lands on moves to open
+        // ground beside it (There Are No Good Answers, 2026-12-21: hovered 30 s over it and faulted, twice).
+        if (descentStuck && _battleLeve is not null && !_leveStarted && step.Position is { } start && _leveLandings < LeveLandingsMax
+            && OpenGround.By(_world, start, [8f, 12f, 16f, 20f], LeveLandingLevel, 4 * _leveLandings++) is { } open)
+        {
+            _world.Log($"No landing at the leve's start {Fmt(start)} — starting it from open ground at {Fmt(open)}.");
+            step.Position = open;
+            // Over it by air and straight down: the ground route there ran along the rock he hung on.
+            _detourTo = open + new Vector3(0, LeveLandingClimb, 0);
+            _detourThen = Phase.Dismount;
+            _detourTolerance = InteractReach - ArrivalSlack;
+            _detourNudged = false;
+            _detourNeedsShard = false;
+            _detourFly = true;
+            _lastMoveIssue = default;
+            Enter(Phase.Move);
+            return;
+        }
+        // Never back up to a leve's start hung in the air.
+        var underLeveStart = _battleLeve is not null && !_leveStarted && step.Position is { } hung && _world.PlayerPosition.Y < hung.Y;
+        if (descentStuck && !_descentRerouted && !underLeveStart)
         {
             var goal = step.DataId is { } id && _world.PositionOfDataId(id) is { } objectAt ? objectAt : step.Position;
             if (goal is { } g && Vector3.Distance(g, _world.PlayerPosition) > 0.5f)
@@ -2903,6 +3034,17 @@ public sealed class StepExecutor
         if (HoldForFight(step, now))
             return;
 
+        // Standing under a leve's start that hangs in the air is being there: see GroundLeveStart,
+        // whose answer this does without.
+        if (_battleLeve is not null && !_leveStarted && !_world.IsInFlight && step.Position is { } hung
+            && _world.TerritoryId == step.TerritoryId && hung.Y - _world.PlayerPosition.Y > WrongFloor
+            && Vector3.Distance(hung with { Y = _world.PlayerPosition.Y }, _world.PlayerPosition) <= LeveStartRadius)
+        {
+            _world.Log($"Under the leve's start, {hung.Y - _world.PlayerPosition.Y:F0}y below the mark — this is it.");
+            _world.StopMoving();
+            step.Position = _world.PlayerPosition;
+        }
+
         // A detour — walking to a merchant the craft turned out to need — borrows this phase and
         // lands somewhere other than the step's own destination.
         var detour = _detourTo;
@@ -3016,6 +3158,7 @@ public sealed class StepExecutor
             _detourNudged = false;
             _detourNeedsShard = false;
             _detourFly = false;
+            _walkOut = false;
             Enter(next);
             return;
         }
@@ -3053,6 +3196,9 @@ public sealed class StepExecutor
                 Fail("navmesh not ready");
             return;
         }
+
+        if (!direct && WalkOutToTakeOff(detour, target, now))
+            return;
 
         if (_world.IsMoving)
         {
@@ -3220,6 +3366,24 @@ public sealed class StepExecutor
             return;
         }
 
+        // The service behind Ariadne's paths is restarting: every walk is refused, and three refusals in
+        // ten seconds read as "no way across" (Ul'dah, 2026-12-26). Not judged until it is back.
+        if (!direct && !_world.PathingAnswers)
+        {
+            if (_pathingDownSince == default)
+            {
+                _pathingDownSince = now;
+                _world.Log($"The pathing service is not answering — waiting for it before walking to {Fmt(target)}.");
+            }
+            if (now - _pathingDownSince < PathingOutageWait)
+            {
+                _lastMoveIssue = default;
+                return;
+            }
+        }
+        else
+            _pathingDownSince = default;
+
         // Not moving and not there. Either we have not asked yet, or the path ended short.
         if (_lastMoveIssue != default && now - _lastMoveIssue < PathSettle)
             return; // give the pathfinder a beat before judging it
@@ -3266,7 +3430,7 @@ public sealed class StepExecutor
         // Mounted where flying is unlocked, every leg is a flight — not only those the path marks or
         // the very long ones. Riding a leg the air would halve was the slow way round; where the
         // ground truly is quicker, the pathfinder answers with the ground route and it is ridden.
-        var fly = (((step.Fly || _wedgeFly || _farFly || FlyByDefault) && _world.CanFlyHere && (!_groundOnly || _flyFallback) && !_combatLanded && !_groundFallback && !_world.IsRidingVehicle)
+        var fly = (((step.Fly || _wedgeFly || _farFly || FlyByDefault) && _world.CanFlyHere && (!_groundOnly || _flyFallback) && !_combatLanded && !_groundFallback && !_walkOut && !_world.IsRidingVehicle)
                    || (_detourFly && detour is not null))
                   && _world.IsMounted
                   || _world.IsDiving;
@@ -3388,7 +3552,9 @@ public sealed class StepExecutor
             if (!_gateTried && detour is null && _world.TerritoryId == step.TerritoryId)
             {
                 var here = new Vector2(_world.PlayerPosition.X, _world.PlayerPosition.Z);
-                var gate = System.Linq.Enumerable.FirstOrDefault(System.Linq.Enumerable.OrderBy(_world.GatesIn(_world.TerritoryId),
+                // A lift's attendant is in that list too: only for a mark on another level, and only from this one.
+                bool Serves(Travel.Doorways.Door g) => !Travel.Lifts.IsAttendant(g.DataId) || (OnAnotherLevel(target) && !OnAnotherLevel(g.At));
+                var gate = System.Linq.Enumerable.FirstOrDefault(System.Linq.Enumerable.OrderBy(System.Linq.Enumerable.Where(_world.GatesIn(_world.TerritoryId), Serves),
                     g => Vector2.Distance(here, new Vector2(g.At.X, g.At.Z))));
                 if (gate is not null && Vector2.Distance(here, new Vector2(gate.At.X, gate.At.Z)) <= GateReach)
                 {
@@ -5622,7 +5788,10 @@ public sealed class StepExecutor
             _world.Log($"Leve \"{leve.Name}\": journal entry " + (entry is { } e ? $"sequence {e.Sequence}, flags 0x{e.Flags:X4}." : "gone."));
             _leveLastEntry = entry;
         }
-        if (_world.IsLeveComplete(leve.LeveId))
+        // A leve done before is told by its journal entry instead: Nature Calls, taken a second time,
+        // was called complete on landing with nothing gathered.
+        if (_world.IsLeveComplete(leve.LeveId)
+            && (!_leveDoneBefore || (leve.Gather is null && entry is (null or { Sequence: LeveGathered }))))
         {
             StopLeveGather();
             _world.Log($"Leve \"{leve.Name}\" complete.");
@@ -5659,6 +5828,13 @@ public sealed class StepExecutor
         }
         if (leve.Gather is { } gather)
         {
+            if (entry.Sequence == LeveGatherLost)
+            {
+                Fail($"the leve \"{leve.Name}\" ended without being completed — its places ran out before " +
+                     (gather.Count > 0 ? $"{gather.Count} × {gather.ItemName} were gathered" : "it was done"));
+                StopLeveGather();
+                return;
+            }
             TickLeveGather(leve, gather, now);
             return;
         }
@@ -5738,7 +5914,7 @@ public sealed class StepExecutor
             }
         }
 
-        var spots = _world.LeveMarkers(leve.LeveId, leve.Name);
+        var spots = _world.LeveMarkers(leve.LeveId);
         var next = spots.Where(s => !_leveSpotsDone.Any(d => Vector3.Distance(d, s) < LeveSpotReach))
             .OrderBy(s => Vector3.Distance(here, s)).Cast<Vector3?>().FirstOrDefault();
         if (next is null)
@@ -5832,7 +6008,7 @@ public sealed class StepExecutor
             // The destination is a circle on the map; the leve's start is one too, and for a while
             // after Initiate the only one (Tail in Tow, 0.2.40: led the charge back to it). So a
             // circle at the start is never the destination — the map is read until another shows.
-            var spots = _world.LeveMarkers(leve.LeveId, leve.Name);
+            var spots = _world.LeveMarkers(leve.LeveId);
             _leveEscortTo = spots.Where(s => Vector3.Distance(s, leve.Start) > LeveStartCircle)
                 .OrderByDescending(s => Vector3.Distance(s, leve.Start)).Cast<Vector3?>().FirstOrDefault();
             if (_leveEscortTo is not { } chosen)
@@ -6026,11 +6202,14 @@ public sealed class StepExecutor
             _world.Log($"Leve \"{leve.Name}\": Demeter is done and the leve is not complete — asking again.");
         }
 
-        var markers = _world.LeveMarkers(leve.LeveId, leve.Name);
+        // The start's own circle is up first, on its own; the places to gather show a moment later.
+        var markers = _world.LeveMarkers(leve.LeveId)
+            .Where(m => Vector3.Distance(m, leve.Start) > LeveStartMark).ToList();
         if (markers.Count == 0 && _leveGatherAskedAt == default && now - _leveStartedAt < LeveGatherMarkerWait)
             return; // the circles come up a moment after Initiate
-        var spots = markers.Count > 0 ? markers : new[] { leve.Start };
-        var count = gather.Count > 0 ? gather.Count : LeveGatherOpenCount;
+        IReadOnlyList<Vector3> spots = markers.Count > 0 ? markers : [leve.Start];
+        // Rule 3 wants its items and every one of its places: enough items is not the end of it.
+        var count = gather.Count > 0 && leve.Rule != 3 ? gather.Count : LeveGatherOpenCount;
         _leveGatherAskedAt = now;
         _leveGatherIdleSince = default;
         _leveGatherAsks++;
@@ -6051,6 +6230,34 @@ public sealed class StepExecutor
             return;
         _leveGatherAskedAt = default;
         OwnGatherer?.Stop();
+    }
+
+    /// <summary>
+    /// The sheets put some leves' starts high in the air: Bleeding Them Dry's stands seventy yalms
+    /// over the beach, and the character flew up to it, landed under it and flew up again. Once the
+    /// zone's mesh is there, the ground under the mark is where to go. Asked from a little above the
+    /// mark, so one that is right already finds its own floor and not a cave below it.
+    /// </summary>
+    private void GroundLeveStart(QuestStep step)
+    {
+        if (step.Position is not { } mark || _world.TerritoryId != step.TerritoryId || !_world.NavmeshReady)
+            return;
+        _leveStartGrounded = true;
+        if (_world.FloorBelow(mark with { Y = mark.Y + WrongFloor }) is not { } floor)
+        {
+            // No answer once can be the lookup running out of time: the same mark had been answered ten minutes before.
+            if (++_leveFloorAsks < LeveFloorAsksMax)
+            {
+                _leveStartGrounded = false;
+                return;
+            }
+            _world.Log($"No floor found under the leve's start {Fmt(mark)} — going to the mark itself.");
+            return;
+        }
+        if (mark.Y - floor.Y <= WrongFloor)
+            return;
+        _world.Log($"The leve's start is {mark.Y - floor.Y:F0}y above the ground — going to {Fmt(floor)}.");
+        step.Position = floor;
     }
 
     private void TickLeveInitiate(Leves.BattleLeveInfo leve, DateTime now)

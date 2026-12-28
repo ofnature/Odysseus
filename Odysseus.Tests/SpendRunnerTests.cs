@@ -1,178 +1,141 @@
+using System.Numerics;
 using Odysseus.Services.Deliveries;
+using Odysseus.Services.Leves;
+using Odysseus.Services.Run;
 
 namespace Odysseus.Tests;
 
 public class SpendRunnerTests
 {
-    private const uint Shop = 1770631;
-    private const uint Vendor = 1027232;
-    private static readonly ScripOffer Book = new(100, "Master Carpenter I", 2, 400, IsBook: true, ShopId: Shop);
-    private static readonly ScripOffer Materia = new(200, "Command Materia", 2, 100, IsBook: false, ShopId: Shop);
-    private static readonly ScripOffer Elsewhere = new(300, "Something Else", 6, 100, IsBook: false, ShopId: 999);
+    private static readonly ScripOffer Book = new(100, "Master Carpenter III", 2, 100, ScripBook.Recipes);
+    private static readonly ScripOffer Second = new(101, "Master Weaver III", 2, 100, ScripBook.Recipes);
+    private static readonly ScripOffer Bait = new(200, "Baitbugs", 4, 1);
+    private static readonly ScripOffer Tome = new(300, "Tome of Botanical Folklore - Othard", 4, 250, ScripBook.Folklore, Site: 1);
 
-    /// <summary>A scrip window that only hands over what it was actually asked for.</summary>
-    private sealed class Game : IDeliveryWorld
+    /// <summary>A counter that opens when spoken to, and hands over what it is asked for.</summary>
+    private sealed class Exchange(FakeStepWorld world, uint npc, params ScripOffer[] stock) : IMaterialShop
     {
-        public Dictionary<uint, int> Bag { get; } = new();
-        public bool VendorNearby { get; set; } = true;
-        public bool ShopOpen { get; set; }
-        public bool OpenRefused { get; set; }
-        public List<uint> Bought { get; } = [];
-        public int Closes { get; private set; }
-        /// <summary>Simulates a wrong callback: the click does nothing at all.</summary>
-        public bool SilentlyDoesNothing { get; set; }
-        /// <summary>Simulates a worse one: it buys, but not the item asked for.</summary>
-        public uint BuysInstead { get; set; }
-        public HashSet<uint> NotListed { get; } = [];
+        public List<(uint Item, int Count)> Asked { get; } = [];
+        public int Opened { get; private set; }
+        /// <summary>Asked for, but it never comes.</summary>
+        public HashSet<uint> Withheld { get; } = [];
+        private int _heard;
 
-        public uint FindSpecialShopVendor(uint shopId) => VendorNearby && shopId == Shop ? Vendor : 0;
-        public bool IsSpecialShopOpen => ShopOpen;
-        public bool OpenSpecialShop(uint vendorDataId, uint shopId) { if (!OpenRefused) ShopOpen = true; return !OpenRefused; }
-        public void CloseSpecialShop() { Closes++; ShopOpen = false; }
-
-        public bool BuyOneFromSpecialShop(uint itemId)
+        public LeveCurrency Currency => LeveCurrency.Scrips;
+        public ShopOffer? Offer(uint itemId) => stock.FirstOrDefault(o => o.ItemId == itemId) is { } o ? new(o.ItemId, o.Name, o.Cost, "scrips", 1) : null;
+        public string? WhyNot(ShopOffer offer) => null;
+        public int Held(ShopOffer offer) => 100_000;
+        public Counter? Counter(ShopOffer offer) => new(npc, $"counter {npc}", world.TerritoryId, world.PlayerPosition);
+        public bool IsOpen { get; private set; }
+        public bool Turn(ShopOffer offer, int step) => false;
+        public bool Ask(ShopOffer offer, int count)
         {
-            if (NotListed.Contains(itemId)) return false;
-            Bought.Add(itemId);
-            if (SilentlyDoesNothing) return true;
-            var got = BuysInstead != 0 ? BuysInstead : itemId;
-            Bag[got] = Bag.GetValueOrDefault(got) + 1;
+            Asked.Add((offer.ItemId, count));
+            if (!Withheld.Contains(offer.ItemId)) world.Bag[offer.ItemId] = world.Bag.GetValueOrDefault(offer.ItemId) + count;
             return true;
         }
-
-        public int ItemCount(uint itemId, int minCollectability = 0) => Bag.GetValueOrDefault(itemId);
-
-        // Not used by spending.
-        public bool IsSupplyOpen(DeliveryClient c) => false;
-        public void OpenRoute(DeliveryRoute route) { }
-        public bool IsTradeOpen(uint itemId) => false;
-        public bool CommitTrade(DeliveryRoute route) => false;
-        public int CurrentCraftType => -1;
-        public bool IsShopOpen(uint shopId) => false;
-        public uint OpenShopId => 0;
-        public bool OpenShop(uint vendorDataId, uint shopId) => false;
-        public bool BuyFromShop(uint shopId, uint itemId, int count) => false;
-        public bool ShopBusy(uint shopId) => false;
-        public void CloseShop() { }
-        public int Gil => 0;
+        public bool AnswerQuantity(int count) => false;
+        public void Close() => IsOpen = false;
+        public void React()
+        {
+            for (; _heard < world.Calls.Count; _heard++)
+                if (world.Calls[_heard] == $"Interact {npc}") { IsOpen = true; Opened++; }
+        }
     }
 
-    private readonly Game _game = new();
+    private readonly FakeStepWorld _world = new();
     private readonly List<string> _log = [];
-    private DateTime _now = new(2026, 8, 16, 12, 0, 0, DateTimeKind.Utc);
+    private readonly Exchange _city;
+    private readonly Exchange _folklore;
     private readonly SpendRunner _runner;
 
-    public SpendRunnerTests() => _runner = new SpendRunner(_game, _log.Add, () => _now);
+    public SpendRunnerTests()
+    {
+        _world.Spawned.Add(1);
+        _world.Spawned.Add(2);
+        _city = new Exchange(_world, 1, Book, Second, Bait);
+        _folklore = new Exchange(_world, 2, Tome);
+        var travel = new StepExecutor(_world);
+        _runner = new SpendRunner([new MaterialBuyer(_world, _city, travel, _log.Add), new MaterialBuyer(_world, _folklore, travel, _log.Add)],
+            _world.ItemCount, _log.Add);
+    }
 
     private static SpendPlan Plan(params SpendLine[] lines) => new(lines, $"{lines.Length} purchase(s).");
 
-    private void Run(int frames = 80)
+    private void Run(int frames = 400)
     {
-        for (var i = 0; i < frames && !_runner.IsFinished; i++)
-        {
-            _runner.Tick();
-            _now = _now.AddSeconds(2);
-        }
+        for (var i = 0; i < frames && !_runner.IsFinished; i++) { _runner.Tick(); _city.React(); _folklore.React(); _world.Advance(1); }
     }
 
     [Fact]
-    public void A_plan_is_bought_one_unit_at_a_time()
+    public void Everything_one_counter_sells_is_bought_in_one_visit()
     {
-        Assert.True(_runner.Start(Plan(new SpendLine(Book, 1), new SpendLine(Materia, 3))));
+        _world.Bag[Bait.ItemId] = 3;
+        Assert.True(_runner.Start(Plan(new(Book, 1), new(Second, 1), new(Bait, 5))));
         Run();
-
         Assert.Equal(SpendRunState.Done, _runner.State);
-        Assert.Equal([Book.ItemId, Materia.ItemId, Materia.ItemId, Materia.ItemId], _game.Bought);
-        Assert.Equal(4, _runner.Bought);
-        Assert.Equal(3, _game.Bag[Materia.ItemId]);
-        Assert.True(_game.Closes > 0);
+        Assert.Equal([(Book.ItemId, 1), (Second.ItemId, 1), (Bait.ItemId, 5)], _city.Asked);   // five on top of the three held
+        Assert.Equal(1, _city.Opened);
+        Assert.Equal(7, _runner.Bought);
+        Assert.False(_city.IsOpen);
     }
 
-    /// <summary>
-    /// The window has no agent to drive, so the callback shape cannot be checked offline. Verifying
-    /// the item arrived is what keeps a wrong one from emptying the balance.
-    /// </summary>
     [Fact]
-    public void A_click_that_buys_nothing_stops_after_one_attempt()
+    public void The_older_folklore_is_bought_at_its_own_counter()
     {
-        _game.SilentlyDoesNothing = true;
-        Assert.True(_runner.Start(Plan(new SpendLine(Materia, 10))));
+        Assert.True(_runner.Start(Plan(new(Tome, 1), new(Bait, 1))));
         Run();
-
-        Assert.Equal(SpendRunState.Blocked, _runner.State);
-        Assert.Single(_game.Bought);                 // tried once, never again
-        Assert.Equal(0, _runner.Bought);
-        Assert.Contains("did not arrive", _runner.StatusLine);
+        Assert.Equal(SpendRunState.Done, _runner.State);
+        Assert.Equal([(Tome.ItemId, 1)], _folklore.Asked);
+        Assert.Equal([(Bait.ItemId, 1)], _city.Asked);
     }
 
+    /// <summary>Korha, 2026-12-28: three tomes read on the way to the next counter, and "Bought 1 item(s)" for four.</summary>
     [Fact]
-    public void A_click_that_buys_the_wrong_item_stops_after_one_purchase()
+    public void A_book_read_before_the_run_is_over_still_counts()
     {
-        _game.BuysInstead = 999;
-        Assert.True(_runner.Start(Plan(new SpendLine(Materia, 10))));
-        Run();
-
-        Assert.Equal(SpendRunState.Blocked, _runner.State);
-        Assert.Single(_game.Bought);
-        Assert.Equal(1, _game.Bag[999]);             // one wrong purchase is the whole cost
-        Assert.Equal(0, _runner.Bought);
-    }
-
-    [Fact]
-    public void No_vendor_nearby_refuses_to_start_and_says_it_does_not_travel()
-    {
-        _game.VendorNearby = false;
-        Assert.False(_runner.Start(Plan(new SpendLine(Materia, 1))));
-        Assert.Contains("does not travel", _runner.StatusLine);
-        Assert.Empty(_game.Bought);
-    }
-
-    [Fact]
-    public void An_already_open_window_is_used_without_a_vendor_in_range()
-    {
-        _game.VendorNearby = false;
-        _game.ShopOpen = true;
-        Assert.True(_runner.Start(Plan(new SpendLine(Materia, 2))));
-        Run();
-
+        Assert.True(_runner.Start(Plan(new(Tome, 1), new(Book, 1))));
+        for (var i = 0; i < 400 && !_runner.IsFinished; i++)
+        {
+            Run(1);
+            if (_city.Opened > 0) _world.Bag.Remove(Tome.ItemId);
+        }
         Assert.Equal(SpendRunState.Done, _runner.State);
         Assert.Equal(2, _runner.Bought);
     }
 
     [Fact]
-    public void A_window_that_never_opens_stops_rather_than_hammering_it()
+    public void A_large_amount_goes_on_for_as_long_as_it_keeps_arriving()
     {
-        _game.OpenRefused = true;
-        Assert.True(_runner.Start(Plan(new SpendLine(Materia, 1))));
+        Assert.True(_runner.Start(Plan(new SpendLine(Bait, 3500))));
         Run();
-
-        Assert.Equal(SpendRunState.Blocked, _runner.State);
-        Assert.Contains("Could not open", _runner.StatusLine);
-        Assert.Empty(_game.Bought);
-    }
-
-    [Fact]
-    public void An_item_the_vendor_does_not_list_stops_with_its_name()
-    {
-        _game.NotListed.Add(Materia.ItemId);
-        Assert.True(_runner.Start(Plan(new SpendLine(Materia, 1))));
-        Run();
-
-        Assert.Equal(SpendRunState.Blocked, _runner.State);
-        Assert.Contains("Command Materia", _runner.StatusLine);
-        Assert.Contains("not on this vendor's list", _runner.StatusLine);
-    }
-
-    /// <summary>One window can only sell its own stock; the rest is left rather than half-attempted.</summary>
-    [Fact]
-    public void Lines_belonging_to_another_vendor_are_left_behind()
-    {
-        Assert.True(_runner.Start(Plan(new SpendLine(Materia, 1), new SpendLine(Elsewhere, 1))));
-        Run();
-
         Assert.Equal(SpendRunState.Done, _runner.State);
-        Assert.Equal([Materia.ItemId], _game.Bought);
-        Assert.Contains(_log, l => l.Contains("different vendor"));
+        Assert.Equal(3500, _world.ItemCount(Bait.ItemId));
+        Assert.All(_city.Asked, a => Assert.True(a.Count <= 99));
+    }
+
+    [Fact]
+    public void One_that_never_arrives_ends_it_and_nothing_after_it_is_bought()
+    {
+        _city.Withheld.Add(Second.ItemId);
+        Assert.True(_runner.Start(Plan(new(Book, 1), new(Second, 1), new(Tome, 1))));
+        Run();
+        Assert.Equal(SpendRunState.Blocked, _runner.State);
+        Assert.Contains("Bought 1 item(s)", _runner.StatusLine);
+        Assert.Contains(Second.Name, _runner.StatusLine);
+        Assert.Empty(_folklore.Asked);
+        Assert.False(_city.IsOpen);
+    }
+
+    [Fact]
+    public void Stopped_it_closes_the_window()
+    {
+        Assert.True(_runner.Start(Plan(new SpendLine(Bait, 3500))));
+        Run(20);
+        Assert.True(_city.IsOpen);
+        _runner.Stop();
+        Assert.True(_runner.IsFinished);
+        Assert.False(_city.IsOpen);
     }
 
     [Fact]

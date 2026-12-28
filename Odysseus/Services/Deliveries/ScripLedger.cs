@@ -117,6 +117,13 @@ public sealed class ScripLedger
     /// </summary>
     public IReadOnlyList<ScripStanding> WouldOvercap() => Read().Where(s => s.WouldOvercap).ToList();
 
+    /// <summary>The scrips one more turn-in would push past the cap.</summary>
+    public IReadOnlyList<ScripStanding> Overflowing(DeliveryClient client, DeliveryRoute route)
+    {
+        var payout = PerDelivery(client, route);
+        return Read().Where(s => payout.GetValueOrDefault(s.Scrip.RewardCurrency) is var amount and > 0 && s.Current + amount > s.Cap).ToList();
+    }
+
     /// <summary>
     /// Whether one more craft turn-in for this client is allowed, and why not.
     ///
@@ -128,10 +135,9 @@ public sealed class ScripLedger
     public (bool Allowed, string? Reason) MayTurnIn(DeliveryClient client, DeliveryRoute route = DeliveryRoute.Craft)
     {
         var payout = PerDelivery(client, route);
-        foreach (var standing in Read())
+        foreach (var standing in Overflowing(client, route))
         {
-            if (!payout.TryGetValue(standing.Scrip.RewardCurrency, out var amount) || amount <= 0) continue;
-            if (standing.Current + amount <= standing.Cap) continue;
+            var amount = payout[standing.Scrip.RewardCurrency];
             return (false,
                 $"{client.Name}'s next turn-in pays {amount:N0} {standing.Scrip.Name}, but you hold " +
                 $"{standing.Current:N0} of {standing.Cap:N0} — {standing.Current + amount - standing.Cap:N0} would be lost. " +

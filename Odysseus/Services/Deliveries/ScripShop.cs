@@ -2,135 +2,161 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Dalamud.Plugin.Services;
+using FFXIVClientStructs.FFXIV.Client.Game.UI;
 using Lumina.Excel.Sheets;
+using Odysseus.Services.Leves;
 
 namespace Odysseus.Services.Deliveries;
 
-/// <summary>Something a scrip vendor sells.</summary>
+/// <summary>A book is read once, and worth nothing after.</summary>
+public enum ScripBook { None, Recipes, Folklore }
+
+/// <summary>Something sold for scrips.</summary>
 /// <param name="Currency">Reward-currency index of the scrip it costs — matches <see cref="ScripKind.RewardCurrency"/>.</param>
 /// <param name="Cost">Scrips per unit.</param>
-/// <param name="IsBook">A master recipe tome or folklore book — learned once and then worthless.</param>
-/// <param name="ShopId">
-/// The <c>SpecialShop</c> row, which is also the event-handler id an NPC exposes it under.
-/// </param>
-public sealed record ScripOffer(uint ItemId, string Name, int Currency, int Cost, bool IsBook, uint ShopId = 0)
+/// <param name="Site">Which of the exchanges sells it: an index into what the shop was given.</param>
+public sealed record ScripOffer(uint ItemId, string Name, int Currency, int Cost, ScripBook Book = ScripBook.None, int Site = 0)
 {
     public override string ToString() => $"{Name} ({Cost:N0})";
 }
 
-/// <summary>What the scrip vendors stock.</summary>
+/// <summary>What the scrip exchanges stock.</summary>
 public interface IScripShop
 {
     IReadOnlyList<ScripOffer> Offers { get; }
-    /// <summary>The book has already been read — buying it again would be waste.</summary>
+    /// <summary>The character already knows what the book teaches — buying it again would be waste.</summary>
     bool IsLearned(ScripOffer offer);
+    /// <summary>This character can buy it: the quests it takes are done, and a counter can be reached.</summary>
+    bool CanBuy(ScripOffer offer);
 }
 
 /// <summary>
-/// Scrip vendor stock, read from <c>SpecialShop</c>.
-///
-/// <para>
-/// A special shop row pairs what you receive with what you give; when the thing given is one of the
-/// scrip items, the row is a scrip purchase and the pair is (item, price). That is the whole
-/// derivation — there is no "scrip vendor" sheet, only shops that happen to take scrips.
-/// </para>
-///
-/// <para>
-/// Master recipe tomes are singled out because they are the one purchase that terminates: a tome
-/// teaches its recipes once and is dead weight afterwards, so "buy the ones I lack" is a spend rule
-/// that empties itself rather than running forever. They are identified from
-/// <c>SecretRecipeBook.Item</c> — the sheet maps book to item directly, so no <c>ItemAction</c>
-/// type constant has to be guessed — and checked with <c>PlayerState.IsSecretRecipeBookUnlocked</c>.
-/// </para>
-///
-/// <para>
-/// <b>Gathering folklore tomes are not detected.</b> <c>PlayerState.IsFolkloreBookUnlocked</c>
-/// exists but nothing in the sheets maps an item to a folklore id, so deciding which offers are
-/// folklore would mean guessing an <c>ItemAction</c> type — and being wrong there spends scrips on
-/// something already owned. They can still be bought by ticking them in the ordinary list.
-/// </para>
+/// The stock of the scrip exchanges, with the books singled out. Whether a book is known is asked twice, and it is
+/// bought only when both say it is not: what the item's tooltip goes by for "Obtained/Registered", and the record the game keeps
+/// for it: <c>SecretRecipeBook</c> for master recipes, and for folklore the bit <c>GatheringSubCategory</c> names in
+/// the class's list of tomes read (Demeter's finding). <c>IsFolkloreBookUnlocked</c> is not used: it takes a number the Northern tomes share
+/// across the three classes, and that the older fishing tomes do not have.
 /// </summary>
-public sealed unsafe class ScripShop : IScripShop
+public sealed unsafe class ScripShop(IDataManager data, IReadOnlyList<ScripKind> scrips, IReadOnlyList<ScripExchange> exchanges, Action<string> log) : IScripShop
 {
-    private readonly List<ScripOffer> _offers = [];
-    /// <summary>Item id → <c>SecretRecipeBook</c> row, which is what the unlock check takes.</summary>
-    private readonly Dictionary<uint, uint> _books = new();
-    private readonly Action<string>? _log;
+    private Dictionary<uint, uint>? _recipes;
+    private Dictionary<uint, (uint Class, uint Bit)>? _tomes;
+    private IReadOnlyList<ScripOffer>? _offers;
 
-    public ScripShop(IDataManager data, IEnumerable<ScripKind> scrips, Action<string>? log = null)
+    public IReadOnlyList<ScripOffer> Offers => _offers ??= Read();
+
+    private List<ScripOffer> Read()
     {
-        _log = log;
+        _recipes = new();
+        _tomes = new();
         try
         {
             foreach (var book in data.GetExcelSheet<SecretRecipeBook>())
-                if (book.Item.RowId != 0)
-                    _books.TryAdd(book.Item.RowId, book.RowId);
-
-            var byItem = scrips.ToDictionary(s => s.ItemId, s => s.RewardCurrency);
-            var seen = new HashSet<(uint, int)>();
-
-            foreach (var shop in data.GetExcelSheet<SpecialShop>())
-            {
-                foreach (var entry in shop.Item)
-                {
-                    // What it costs. A scrip purchase gives exactly one kind of scrip.
-                    var currency = 0;
-                    var cost = 0;
-                    foreach (var give in entry.ItemCosts)
-                    {
-                        if (give.ItemCost.RowId == 0 || !byItem.TryGetValue(give.ItemCost.RowId, out var kind)) continue;
-                        currency = kind;
-                        cost = (int)give.CurrencyCost;
-                        break;
-                    }
-                    if (currency == 0 || cost <= 0) continue;
-
-                    foreach (var receive in entry.ReceiveItems)
-                    {
-                        var item = receive.Item.ValueNullable;
-                        if (item is not { } got || got.RowId == 0) continue;
-                        if (!seen.Add((got.RowId, currency))) continue;
-
-                        _offers.Add(new ScripOffer(got.RowId, got.Name.ExtractText(), currency, cost,
-                            _books.ContainsKey(got.RowId), shop.RowId));
-                    }
-                }
-            }
+                if (book.Item.RowId != 0) _recipes.TryAdd(book.Item.RowId, book.RowId);
+            foreach (var tome in data.GetExcelSheet<GatheringSubCategory>())
+                if (tome.Item.RowId != 0 && tome.ClassJob.RowId != 0) _tomes.TryAdd(tome.Item.RowId, (tome.ClassJob.RowId, tome.Quest.RowId));
         }
         catch (Exception ex)
         {
-            log?.Invoke($"Scrip shop failed to load: {ex.GetType().Name}: {ex.Message}");
+            log($"Reading which books there are failed: {ex.GetType().Name}: {ex.Message}");
         }
+
+        var offers = new Dictionary<uint, ScripOffer>();
+        for (var site = 0; site < exchanges.Count; site++)
+            foreach (var sale in exchanges[site].Offers)
+                if (scrips.FirstOrDefault(s => s.ItemId == sale.MoneyItem) is { } scrip)
+                    offers.TryAdd(sale.ItemId, new ScripOffer(sale.ItemId, sale.Name, scrip.RewardCurrency, sale.Cost,
+                        _recipes.ContainsKey(sale.ItemId) ? ScripBook.Recipes : _tomes.ContainsKey(sale.ItemId) ? ScripBook.Folklore : ScripBook.None, site));
+        return offers.Values.ToList();
     }
 
-    /// <summary>Test constructor.</summary>
-    public ScripShop(IEnumerable<ScripOffer> offers, Func<uint, bool>? learned = null)
-    {
-        _offers.AddRange(offers);
-        _learnedOverride = learned;
-    }
+    public bool CanBuy(ScripOffer offer) => exchanges[offer.Site].Offer(offer.ItemId) is { } sale && exchanges[offer.Site].WhyNot(sale) is null;
 
-    private readonly Func<uint, bool>? _learnedOverride;
-
-    public IReadOnlyList<ScripOffer> Offers => _offers;
+    /// <summary>What <c>IsItemActionUnlocked</c> says of an item: registered, and not registered but it can be.</summary>
+    private const long Registered = 1, NotRegistered = 2;
 
     /// <summary>
-    /// Whether the book has been read. Unreadable counts as <b>learned</b> on purpose: refusing to
-    /// buy something you might already own wastes nothing, while the opposite wastes scrips.
+    /// The clear tooltip answers so far, and whose they are. The game loads an item's row only once it is asked for, so the
+    /// first answer for a book is an unclear one. A kept "not registered" cannot go stale unseen: reading the
+    /// book sets the record.
+    /// </summary>
+    private readonly Dictionary<uint, long> _answers = new();
+    private ulong _answersOf;
+
+    /// <summary>The books the two answers differ on, each said once.</summary>
+    private readonly HashSet<uint> _disputed = [];
+
+    /// <summary>
+    /// Unreadable counts as <b>learned</b> on purpose: refusing to buy something you might already
+    /// know wastes nothing, while the opposite wastes scrips.
     /// </summary>
     public bool IsLearned(ScripOffer offer)
     {
-        if (!offer.IsBook) return false;
-        if (_learnedOverride is not null) return _learnedOverride(offer.ItemId);
+        if (offer.Book == ScripBook.None) return false;
+        var recorded = IsRecorded(offer);
+        if (recorded && _answers.GetValueOrDefault(offer.ItemId) == NotRegistered) _answers.Remove(offer.ItemId);   // read since: ask anew
+        var tooltip = Tooltip(offer);
+        if (tooltip is Registered or NotRegistered && tooltip == Registered != recorded && _disputed.Add(offer.ItemId))
+            log($"{offer.Name}: its tooltip says {(tooltip == Registered ? "registered" : "not registered")}, the character's record the opposite. It is not bought.");
+        return recorded || tooltip != NotRegistered;
+    }
+
+    /// <summary>
+    /// Ask about the books that have no clear answer yet, so there is one by the time a run plans its spending.
+    /// </summary>
+    public void Warm()
+    {
+        foreach (var book in Offers)
+            if (book.Book != ScripBook.None) Tooltip(book);
+    }
+
+    private long Tooltip(ScripOffer offer)
+    {
         try
         {
-            if (!_books.TryGetValue(offer.ItemId, out var book)) return true;
-            var state = FFXIVClientStructs.FFXIV.Client.Game.UI.PlayerState.Instance();
-            return state == null || state->IsSecretRecipeBookUnlocked(book);
+            var player = PlayerState.Instance();
+            var state = UIState.Instance();
+            if (player == null || state == null || player->ContentId == 0) return 0;
+            if (_answersOf != player->ContentId)
+            {
+                _answers.Clear();
+                _disputed.Clear();
+                _answersOf = player->ContentId;
+            }
+            if (_answers.TryGetValue(offer.ItemId, out var known)) return known;
+            var row = FFXIVClientStructs.FFXIV.Component.Exd.ExdModule.GetItemRowById(offer.ItemId);
+            var answer = row == null ? 0 : (long)state->IsItemActionUnlocked(row);
+            if (answer is Registered or NotRegistered) _answers[offer.ItemId] = answer;
+            return answer;
         }
         catch (Exception ex)
         {
-            _log?.Invoke($"Could not tell whether {offer.Name} is learned: {ex.Message}");
+            log($"Could not tell whether {offer.Name} is registered: {ex.Message}");
+            return 0;
+        }
+    }
+
+    private bool IsRecorded(ScripOffer offer)
+    {
+        try
+        {
+            var state = PlayerState.Instance();
+            if (state == null) return true;
+            if (offer.Book == ScripBook.Recipes) return state->IsSecretRecipeBookUnlocked(_recipes![offer.ItemId]);
+            var (job, bit) = _tomes![offer.ItemId];
+            var read = job switch
+            {
+                16 => state->UnlockedMinerFolkloreTomes,
+                17 => state->UnlockedBotanistFolkloreTomes,
+                18 => state->UnlockedFishingFolkloreTomes,
+                _ => default,
+            };
+            var at = (int)(bit >> 3);
+            return at >= read.Length || (read[at] & (1 << (int)(bit & 7))) != 0;
+        }
+        catch (Exception ex)
+        {
+            log($"Could not tell whether {offer.Name} is known: {ex.Message}");
             return true;
         }
     }

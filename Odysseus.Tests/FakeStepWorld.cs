@@ -10,10 +10,16 @@ public sealed class FakeStepWorld : IStepWorld, IConditionWorld
     public Vector3 PlayerPosition { get; set; }
     public uint TerritoryId { get; set; } = 400;
     public bool NavmeshReady { get; set; } = true;
+    public bool PathingAnswers { get; set; } = true;
     public bool IsPathfinding { get; set; }
     /// <summary>Null = everything is on the mesh (the point itself comes back); otherwise answers per point.</summary>
     public Func<Vector3, float, Vector3?>? NearestReachableFn { get; set; }
     public Vector3? NearestReachablePoint(Vector3 near, float within) => NearestReachableFn is { } f ? f(near, within) : near;
+    public Func<Vector3, Vector3?>? FloorBelowFn { get; set; }
+    public Vector3? FloorBelow(Vector3 from) => FloorBelowFn?.Invoke(from);
+    /// <summary>Null = the floor is on top everywhere.</summary>
+    public Func<Vector3, Vector3?>? SolidBelowFn { get; set; }
+    public Vector3? SolidBelow(Vector3 from) => SolidBelowFn is { } f ? f(from) : FloorBelow(from);
     public bool RebuildAccepted { get; set; } = true;
     public bool RebuildNavmesh() { Calls.Add("RebuildNavmesh"); return RebuildAccepted; }
     public bool InCutscene { get; set; }
@@ -131,6 +137,7 @@ public sealed class FakeStepWorld : IStepWorld, IConditionWorld
     public IReadOnlyList<string> SelectIconStringEntries() => VisibleAddons.Contains("SelectIconString") ? IconEntries : [];
     public void SelectIconStringIndex(int index) => Calls.Add($"IconSelect {index}");
     public bool InCombat { get; set; }
+    public bool InSanctuary { get; set; } = true;
     public bool DaedalusDisabledByUser { get; set; }
     public bool IsReady { get; set; } = true;
     private bool _occupied;
@@ -654,7 +661,7 @@ public sealed class FakeStepWorld : IStepWorld, IConditionWorld
         return true;
     }
     public List<Vector3> LeveMarkerSpots { get; } = [];
-    public IReadOnlyList<Vector3> LeveMarkers(ushort leveId, string leveName) => LeveMarkerSpots;
+    public IReadOnlyList<Vector3> LeveMarkers(ushort leveId) => LeveMarkerSpots;
     /// <summary>One answer per look: whether something was going for the escort's charge.</summary>
     public Queue<bool> ChargeAttackers { get; } = new();
     public bool AttackEnemyTargeting(uint baseId, float radius)

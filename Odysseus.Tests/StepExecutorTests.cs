@@ -458,6 +458,45 @@ public class StepExecutorTests
     }
 
     [Fact]
+    public void A_mount_that_cannot_take_off_walks_to_open_ground_and_flies_from_there()
+    {
+        // Whitebrim's levemete: under a roof, and Ariadne re-pathing every two seconds kept every
+        // other stuck clock at zero until the leg had no tries left.
+        var start = new Vector3(-441, 211, -240);
+        var mark = new Vector3(-443, 226, -140);
+        var world = new FakeStepWorld { TerritoryId = 155, CanFlyHere = true, IsMounted = true, PlayerPosition = start };
+        world.FloorBelowFn = p => p with { Y = p.Z > start.Z + 4f ? 211f : 216f };   // open only to the north
+        var ex = new StepExecutor(world);
+        ex.Begin(new QuestStep { Kind = StepKind.WalkTo, KindName = "WalkTo", TerritoryId = 155, Position = mark });
+
+        for (var i = 0; i < 300 && ex.Status == StepStatus.Running && !world.IsInFlight; i++)
+        {
+            ex.Tick();
+            world.IsPathfinding = i % 4 == 0;                                       // the re-paths
+            if (world.LastMoveTarget is { } to && to != mark && world.IsMoving) { world.PlayerPosition = to; world.IsMoving = false; }
+            else if (world.PlayerPosition != start && world.IsMoving && world.LastMoveTarget == mark) world.IsInFlight = true;
+            world.Advance(0.5);
+        }
+
+        Assert.True(world.IsInFlight);
+        Assert.True(world.PlayerPosition.Z > start.Z + 4f);
+        var walk = world.Calls.FindIndex(c => c.StartsWith("Move ") && c.EndsWith("fly=False"));
+        Assert.True(walk > 0);
+        Assert.Contains(world.Calls.Skip(walk), c => c == "Move -443,226,-140 fly=True");
+    }
+
+    [Fact]
+    public void Riding_along_the_ground_on_a_flown_leg_is_not_a_blocked_takeoff()
+    {
+        var world = new FakeStepWorld { TerritoryId = 155, CanFlyHere = true, IsMounted = true };
+        world.FloorBelowFn = p => p with { Y = 0f };
+        var ex = new StepExecutor(world);
+        ex.Begin(new QuestStep { Kind = StepKind.WalkTo, KindName = "WalkTo", TerritoryId = 155, Position = new Vector3(400, 0, 0) });
+        for (var i = 0; i < 60; i++) { ex.Tick(); world.PlayerPosition += new Vector3(5, 0, 0); world.Advance(0.5); }
+        Assert.DoesNotContain(world.Calls, c => c.Contains("cannot take off"));
+    }
+
+    [Fact]
     public void A_wedged_flight_stops_and_retries_the_leg_on_the_ground()
     {
         // A Yanxia roofline held a combat approach at exactly 25.1y with vnav claiming motion

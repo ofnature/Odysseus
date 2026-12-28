@@ -353,7 +353,7 @@ public sealed class JournalWindow : OdysseusWindow
         MaterialSource.Vendor => "vendor",
         MaterialSource.Crafted => "crafted",
         MaterialSource.Ingredient => "ingredient",
-        MaterialSource.Gathered => "GatherBuddy",
+        MaterialSource.Gathered => "gathered",
         _ => "quest only",
     };
 

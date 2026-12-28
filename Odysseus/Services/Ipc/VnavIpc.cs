@@ -68,6 +68,26 @@ public sealed class VnavIpc
         (_isReady ??= _pluginInterface.GetIpcSubscriber<bool>(Gate("Nav.IsReady"))).InvokeFunc());
 
     /// <summary>
+    /// Ariadne's paths are worked out by a service of its own, and the mesh stays "ready" while that is
+    /// restarting. True for vnavmesh, and where the gate is missing.
+    /// </summary>
+    public bool ServiceAnswers
+    {
+        get
+        {
+            if (_provider != AriadneProvider) return true;
+            try
+            {
+                return _pluginInterface.GetIpcSubscriber<bool>(Gate("IsConnected")).InvokeFunc();
+            }
+            catch
+            {
+                return true;
+            }
+        }
+    }
+
+    /// <summary>
     /// How far through building the zone's mesh it is, 0..1 — or a negative number when it is not
     /// building at all. That distinction is the point: "not ready" covers both a mesh a minute away
     /// from being usable and one that is never coming, and only the second is a fault.
@@ -183,11 +203,22 @@ public sealed class VnavIpc
     /// height: a marker on the far side of a locked door snaps to nothing, which is exactly the
     /// signal that it is not the frontier yet.
     /// </para>
+    ///
+    /// <para>
+    /// Ariadne answers with a task, vnavmesh at once. Asked for a bare point, Ariadne's task came back
+    /// as (0,0,0), and characters were walked toward the middle of the map.
+    /// </para>
     /// </summary>
     public Vector3? NearestReachablePoint(Vector3 near, float halfExtentXZ = 20f, float halfExtentY = 20f)
     {
         try
         {
+            if (_provider == AriadneProvider)
+            {
+                var answer = _pluginInterface.GetIpcSubscriber<Vector3, float, float, System.Threading.Tasks.Task<Vector3?>>(Gate("Query.Mesh.NearestPointReachable"))
+                    .InvokeFunc(near, halfExtentXZ, halfExtentY);
+                return answer.Wait(FloorBudgetMs) ? answer.Result : null;
+            }
             return (_nearestPointReachable ??= _pluginInterface
                     .GetIpcSubscriber<Vector3, float, float, Vector3?>(Gate("Query.Mesh.NearestPointReachable")))
                 .InvokeFunc(near, halfExtentXZ, halfExtentY);
@@ -197,6 +228,32 @@ public sealed class VnavIpc
             return null;
         }
     }
+
+    /// <summary>
+    /// The highest walkable floor at or below a point, however far down; null when there is none.
+    /// The two providers differ here: Ariadne's own gate takes the extent before the flag and
+    /// answers with a task, vnavmesh's takes them the other way round and answers at once.
+    /// </summary>
+    public Vector3? FloorBelow(Vector3 from, float halfExtentXZ = 2f)
+    {
+        try
+        {
+            if (_provider != AriadneProvider)
+                return _pluginInterface.GetIpcSubscriber<Vector3, bool, float, Vector3?>(Gate("Query.Mesh.PointOnFloor"))
+                    .InvokeFunc(from, false, halfExtentXZ);
+            var answer = _pluginInterface.GetIpcSubscriber<Vector3, float, bool, System.Threading.Tasks.Task<Vector3?>>(Gate("Query.Mesh.PointOnFloor"))
+                .InvokeFunc(from, halfExtentXZ, false);
+            return answer.Wait(FloorBudgetMs) ? answer.Result : null;
+        }
+        catch (Exception ex)
+        {
+            _log?.Invoke($"Asking {_provider} for the floor below a point failed: {ex.GetType().Name}: {ex.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>How long Ariadne's service may take over it; its queries answer in milliseconds.</summary>
+    private const int FloorBudgetMs = 250;
 
     /// <summary>
     /// Ask vnavmesh to rebuild the current zone's mesh from live collision. The cure for a cache

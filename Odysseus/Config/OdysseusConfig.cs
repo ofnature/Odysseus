@@ -217,12 +217,11 @@ public sealed class OdysseusConfig : IPluginConfiguration, Services.Run.IRunPoli
     /// </summary>
     public bool AutoSpendScrips { get; set; }
 
-    /// <summary>
-    /// Buy master recipe tomes and folklore books not yet learned. Cascades under
-    /// <see cref="AutoSpendScrips"/> for the automatic case, but also applies to the Spend button.
-    /// The one rule that empties itself — once they are read it stops firing.
-    /// </summary>
-    public bool SpendOnMasterBooks { get; set; }
+    /// <summary>Crafters' scrips go on the master recipe books this character does not know.</summary>
+    public bool SpendOnRecipeBooks { get; set; } = true;
+
+    /// <summary>Gatherers' scrips go on the regional folklore tomes this character does not know.</summary>
+    public bool SpendOnFolklore { get; set; } = true;
 
     /// <summary>Items opted into buying with scrips, in preference order. Empty until you tick some.</summary>
     public List<Services.Deliveries.SpendEntry> SpendList { get; set; } = [];
@@ -369,4 +368,16 @@ public sealed class LeveLevelingSettings
 
     /// <summary>The items are made and handed in high quality, which pays double.</summary>
     public bool HighQuality { get; set; } = true;
+
+    /// <summary>Buy better crafting and gathering gear from gil vendors between leves; Charon puts it on.</summary>
+    public bool BuyGear { get; set; }
+
+    /// <summary>With <see cref="BuyGear"/>: sell the main-hand and off-hand tools that were replaced.</summary>
+    public bool SellOldTools { get; set; }
+
+    /// <summary>Gil that buying gear never takes the character under.</summary>
+    public int GilToKeep { get; set; } = 20_000;
+
+    /// <summary>What crafting materials that cannot be gathered, hunted or bought for gil may be paid for with. None until the player says so.</summary>
+    public Services.Leves.LeveCurrency Spend { get; set; }
 }

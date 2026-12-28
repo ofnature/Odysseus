@@ -50,6 +50,9 @@ public sealed class WorkbenchWindow : Window
     private int _addonParam = 4;
     private IReadOnlyList<string> _eventTypes = [];
 
+    /// <summary>The shop test, built after this window is.</summary>
+    public Action? DrawShopTest { get; set; }
+
     public WorkbenchWindow(TribeCatalog tribes, DeliveryCatalog clients, WorkList list, WorkRunner runner,
         Odysseus.Services.Run.GameStepWorld? addons = null)
         : base("Odysseus Workbench (debug)###OdysseusWorkbench")
@@ -79,6 +82,7 @@ public sealed class WorkbenchWindow : Window
 
         DrawRunControls();
 
+        DrawShopTest?.Invoke();
         DrawAddons();
 
         ImGui.Spacing();

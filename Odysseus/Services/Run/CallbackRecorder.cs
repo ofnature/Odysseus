@@ -40,11 +40,7 @@ public sealed unsafe class CallbackRecorder : IDisposable
         {
             if (!_watched.Remove(addonName))
                 _watched.Add(addonName);
-
-            _hook ??= _interop.HookFromAddress<FireCallbackDelegate>(
-                (nint)AtkUnitBase.Addresses.FireCallback.Value, Detour);
-            if (_watched.Count > 0) _hook.Enable();
-            else _hook.Disable();
+            Arm();
 
             return _watched.Contains(addonName)
                 ? $"Recording what {addonName} sends — click in it, then \"/od record {addonName}\" again to stop. It goes to the log."
@@ -56,6 +52,31 @@ public sealed unsafe class CallbackRecorder : IDisposable
             return $"Recording {addonName} failed: {ex.GetType().Name}: {ex.Message}";
         }
     }
+
+    private void Arm()
+    {
+        _hook ??= _interop.HookFromAddress<FireCallbackDelegate>(
+            (nint)AtkUnitBase.Addresses.FireCallback.Value, Detour);
+        if (_watched.Count > 0) _hook.Enable();
+        else _hook.Disable();
+    }
+
+#if DEBUG
+    /// <summary>Record several windows, or stop.</summary>
+    public void Set(string[] addonNames, bool on)
+    {
+        try
+        {
+            if (on) _watched.UnionWith(addonNames);
+            else _watched.ExceptWith(addonNames);
+            Arm();
+        }
+        catch (Exception ex)
+        {
+            _log($"Recording {string.Join(", ", addonNames)} failed: {ex.GetType().Name}: {ex.Message}");
+        }
+    }
+#endif
 
     private byte Detour(AtkUnitBase* unit, uint valueCount, AtkValue* values, byte close)
     {

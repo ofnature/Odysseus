@@ -59,12 +59,15 @@ public sealed class IngredientSource : IIngredientSource
 
     private readonly IDataManager _data;
     private readonly Action<string>? _log;
-    private readonly Dictionary<uint, List<(uint ShopId, uint VendorDataId, string VendorName, uint Cost)>> _vendorCache = new();
+    private readonly Func<uint, bool> _questDone;
+    private readonly Dictionary<uint, List<((uint ShopId, uint VendorDataId, string VendorName, uint Cost) Vendor, uint[] Quests)>> _vendorCache = new();
     private Dictionary<uint, List<uint>>? _shopsByNpc;
 
-    public IngredientSource(IDataManager data, Action<string>? log = null)
+    /// <param name="questDone">Some shops, and some items in a shop, are only sold from once a quest is done.</param>
+    public IngredientSource(IDataManager data, Func<uint, bool> questDone, Action<string>? log = null)
     {
         _data = data;
+        _questDone = questDone;
         _log = log;
     }
 
@@ -98,7 +101,8 @@ public sealed class IngredientSource : IIngredientSource
     }
 
     /// <summary>
-    /// Every NPC who sells an item, in sheet order.
+    /// Every NPC who sells an item to this character, in sheet order. Not the ones whose shop waits
+    /// on a quest: the kobold vendor sells the only Bomb Ash, and nothing before "How Low Can You Go".
     ///
     /// <para>
     /// All of them, not the first: seven NPCs sell Copper Ore and the one standing in the
@@ -108,18 +112,24 @@ public sealed class IngredientSource : IIngredientSource
     /// </summary>
     public IReadOnlyList<(uint ShopId, uint VendorDataId, string VendorName, uint Cost)> VendorsFor(uint itemId)
     {
-        if (_vendorCache.TryGetValue(itemId, out var cached)) return cached;
+        if (!_vendorCache.TryGetValue(itemId, out var all)) _vendorCache[itemId] = all = AllVendorsFor(itemId);
+        return all.Where(v => v.Quests.All(_questDone)).Select(v => v.Vendor).DistinctBy(v => v.VendorDataId).ToList();
+    }
 
-        var found = new List<(uint, uint, string, uint)>();
+    private List<((uint ShopId, uint VendorDataId, string VendorName, uint Cost) Vendor, uint[] Quests)> AllVendorsFor(uint itemId)
+    {
+        var found = new List<((uint, uint, string, uint), uint[])>();
         try
         {
-            // Shops that stock it, with the price.
-            var shops = new Dictionary<uint, uint>();
+            // Shops that stock it, with the price and the quests it waits on.
+            var shops = new Dictionary<uint, (uint Cost, uint[] Quests)>();
+            var shopQuests = _data.GetExcelSheet<GilShop>();
             foreach (var shop in _data.GetSubrowExcelSheet<GilShopItem>())
                 foreach (var entry in shop)
                     if (entry.Item.RowId == itemId)
                     {
-                        shops.TryAdd(shop.RowId, entry.Item.ValueNullable?.PriceMid ?? 0);
+                        shops.TryAdd(shop.RowId, (entry.Item.ValueNullable?.PriceMid ?? 0,
+                            [.. entry.QuestRequired.Select(q => q.RowId).Append(shopQuests.GetRowOrDefault(shop.RowId)?.Quest.RowId ?? 0).Where(q => q != 0)]));
                         break;
                     }
 
@@ -127,10 +137,11 @@ public sealed class IngredientSource : IIngredientSource
             {
                 foreach (var (npcId, npcShops) in ShopsByNpc())
                 {
-                    var match = npcShops.FirstOrDefault(shops.ContainsKey);
-                    if (match == 0) continue;
-                    var name = _data.GetExcelSheet<ENpcResident>().GetRowOrDefault(npcId)?.Singular.ExtractText() ?? string.Empty;
-                    found.Add((match, npcId, Capitalise(name), shops[match]));
+                    foreach (var match in npcShops.Where(shops.ContainsKey))
+                    {
+                        var name = _data.GetExcelSheet<ENpcResident>().GetRowOrDefault(npcId)?.Singular.ExtractText() ?? string.Empty;
+                        found.Add(((match, npcId, Capitalise(name), shops[match].Cost), shops[match].Quests));
+                    }
                 }
             }
         }
@@ -139,7 +150,7 @@ public sealed class IngredientSource : IIngredientSource
             _log?.Invoke($"Vendor lookup for item {itemId} failed: {ex.Message}");
         }
 
-        return _vendorCache[itemId] = found;
+        return found;
     }
 
     /// <summary>The first NPC who sells it, for callers that only want somewhere to point at.</summary>

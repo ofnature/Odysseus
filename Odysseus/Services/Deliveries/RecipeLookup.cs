@@ -7,7 +7,8 @@ using Lumina.Excel.Sheets;
 namespace Odysseus.Services.Deliveries;
 
 /// <summary>One way to make an item. <paramref name="CraftType"/> is 0..7 — CRP, BSM, ARM, GSM, LTW, WVR, ALC, CUL.</summary>
-public sealed record RecipeOption(uint RecipeId, int CraftType, ushort Level)
+/// <param name="Yield">How many one craft makes.</param>
+public sealed record RecipeOption(uint RecipeId, int CraftType, ushort Level, int Yield = 1)
 {
     public static readonly string[] JobNames = ["CRP", "BSM", "ARM", "GSM", "LTW", "WVR", "ALC", "CUL"];
 
@@ -45,7 +46,7 @@ public sealed class RecipeLookup : IRecipeLookup
                 if (!_byItem.TryGetValue(item, out var list))
                     _byItem[item] = list = [];
                 list.Add(new RecipeOption(recipe.RowId, (int)recipe.CraftType.RowId,
-                    recipe.RecipeLevelTable.ValueNullable?.ClassJobLevel ?? 0));
+                    recipe.RecipeLevelTable.ValueNullable?.ClassJobLevel ?? 0, Math.Max(1, (int)recipe.AmountResult)));
             }
         }
         catch (Exception ex)

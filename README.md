@@ -45,7 +45,7 @@ dotnet build Odysseus.sln -c Release
 | **BossMod Reborn** or **Minerva** | solo instanced duties — whichever Settings names | stops at the entrance and waits for you |
 | **Theseus** | full dungeons inside a quest | stops at the entrance and waits for you |
 | **Artisan** | crafting for custom deliveries and crafting leves | the delivery or leve run stops and says what to craft |
-| **Demeter** | gathering for quests, custom deliveries and Miner/Botanist leves (and the gather lists) | hands to GatherBuddy Reborn instead |
+| **Demeter** | gathering for quests, custom deliveries and Miner/Botanist/Fisher leves (and the gather lists) | hands to GatherBuddy Reborn instead |
 | **GatherBuddy Reborn** | gathering when Demeter is not there, or switched off in Settings | the delivery stops and says where to find it |
 | **Daedalus** | combat, and the fleet dashboard relay | fights are yours; no fleet view |
 
@@ -135,7 +135,7 @@ refused** with the numbers, rather than quietly wasting the overflow.
 ```
 ┌─ Odysseus Deliveries ──────────────────────────────────────────────┐
 │ (Unlocked 9/12) (9/12 deliveries left) (Artisan ready)              │
-│ (GatherBuddy ready)  ☑ Test run — one delivery   Craft as [CUL ▾]   │
+│ (Demeter ready)      ☑ Test run — one delivery   Craft as [CUL ▾]   │
 │                                                                     │
 │ Client            Bonus  Deliveries  Satisfaction  Actions          │
 │ [0] Zhloe Aliapoh ☐☐☐    3 / 6      rank 5        [Craft turn-in]  │
@@ -151,7 +151,8 @@ refused** with the numbers, rather than quietly wasting the overflow.
 │                                                                     │
 │ ▼ Spending                                                          │
 │   ☐ Spend scrips automatically when a turn-in would overcap         │
-│     ☑ Master recipe tomes I have not read                           │
+│     ☑ Crafters' scrips: master recipe books I don't know (12 left)  │
+│     ☑ Gatherers' scrips: regional folklore I don't know (5 left)    │
 │     ☑ Command Materia — 100   [keep 20]  ×                          │
 │     [Add an item…▾]      Keep in reserve [500]                      │
 │   [🛒 Spend]  2 purchase(s) for 900 Purple Crafters' Scrip.         │
@@ -160,7 +161,7 @@ refused** with the numbers, rather than quietly wasting the overflow.
 
 ### Leves — `/od leves`
 
-Leves, for levelling crafters, Miners and Botanists. Tick the classes, set a target level and how many
+Leves, for levelling crafters and gatherers. Tick the classes, set a target level and how many
 allowances to keep back, and **Start** takes them in order: it picks the leve that pays the most
 experience per allowance at the class's level, has every item made first, takes the leve from its
 levemete, and hands the items to the client — repeating until the next level, then picking again.
@@ -170,9 +171,16 @@ the one that pays the most gil per allowance.
 
 Miner and Botanist leves are gathered by Demeter (0.1.25 or later) at the leve's own nodes: the run
 takes the leve, initiates it where it starts, waits for the game to complete it and takes the lift back
-to the levemete. The sheets do not say which levemete gives out a crafting leve, so Odysseus tries the
+to the levemete. Fisher leves are taken first, then Demeter catches the fish and the run hands them
+in. The sheets do not say which levemete gives out a crafting leve, so Odysseus tries the
 likeliest and remembers what each levemete's list showed. **Stop after this leve** finishes the leve in
 hand and then stops.
+
+**Buy materials with** has a tick each for company seals, scrips and bicolor gemstones, all off to begin
+with. A crafting material that can be had no other way is bought with the ones ticked, once the leve is
+taken. Gemstones only go on a monster drop Orion cannot hunt now. A leve that needs one that is not
+ticked is skipped, and chat and the class's line in the window say which it was. This needs Demeter and
+Orion loaded.
 
 The run stops, with the reason in the window, when materials run out, when the allowances are down
 to the number kept back, or when the only leves left are behind a levemete that is not unlocked.
@@ -183,7 +191,7 @@ character complete one battle leve. Odysseus runs the kill, escort, hunt and sea
 character's highest combat class, with Daedalus fighting; for the others the run holds there — do the
 leve, press **Skip**, and it carries on to the hand-in.
 
-Fisher leves, and battle leves other than the unlock quests' own, are not run.
+Battle leves other than the unlock quests' own are not run.
 
 ### Allied Societies — `/od tribes`
 
@@ -248,8 +256,9 @@ an **Unlock** button that queues the whole prerequisite chain.
 | Option | Default | What it does |
 |---|---|---|
 | **Craft as** | current job | which crafter makes delivery items — Artisan switches you to it |
-| **Spend scrips automatically** | off | only when a turn-in would otherwise overcap |
-| **Master recipe tomes I have not read** | off | cheapest first, one copy each; stops once they are all read |
+| **Spend scrips automatically** | off | only when a turn-in would otherwise overcap: goes to the exchange, buys what is ticked with the scrips that are full, then carries on delivering |
+| **Crafters' scrips: master recipe books I don't know** | on | cheapest first, one copy each; never one you know or have in the bags. They are not read for you |
+| **Gatherers' scrips: regional folklore I don't know** | on | the same for folklore; the tomes from before Dawntrail are bought in Old Sharlayan, the Crystarium, Foundation or Kugane |
 | **Keep in reserve** | 500 | scrips spending will not touch |
 
 ### Display

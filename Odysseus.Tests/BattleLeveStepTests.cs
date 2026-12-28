@@ -484,12 +484,14 @@ public class BattleLeveStepTests
         Assert.Equal(1, demeter.Stopped);                                // told to stop, the leve done
     }
 
-    [Fact]
-    public void A_gathering_leve_that_counts_places_asks_Demeter_for_more_than_any_has_and_again_when_it_stops_short()
+    [Theory]
+    [InlineData(1, 0)]
+    [InlineData(3, 32)]     // its items as well as its places: 40 of 32 roselle, and 5 of 8 places
+    public void A_gathering_leve_that_counts_places_asks_Demeter_for_more_than_any_has_and_again_when_it_stops_short(int rule, int count)
     {
         var demeter = new LeveGatherer();
         var executor = new StepExecutor(_world) { OwnGatherer = demeter };
-        var search = Firewood with { Rule = 1, Gather = Firewood.Gather! with { Count = 0 } };
+        var search = Firewood with { Rule = rule, Gather = Firewood.Gather! with { Count = count } };
         _world.LeveJournal.Clear();
         _world.LeveJournal[search.LeveId] = new LeveJournalEntry(0, 0);
         executor.BeginLeve(search);
@@ -503,6 +505,187 @@ public class BattleLeveStepTests
         for (var i = 0; i < 60 && demeter.Asked.Count < 2; i++) { executor.Tick(); _world.Advance(0.5); }
         Assert.Equal(2, demeter.Asked.Count);
         Assert.Equal(StepStatus.Running, executor.Status);
+    }
+
+    [Theory]
+    [InlineData(true)]      // the places show after a moment
+    [InlineData(false)]     // they never do: the start is all there is
+    public void A_gathering_leves_start_circle_is_not_taken_for_its_places(bool shows)
+    {
+        var demeter = new LeveGatherer();
+        var executor = new StepExecutor(_world) { OwnGatherer = demeter };
+        _world.LeveJournal.Clear();
+        _world.LeveJournal[Firewood.LeveId] = new LeveJournalEntry(1, 0);
+        _world.LeveMarkerSpots.Add(Start);
+        executor.BeginLeve(Firewood);
+        for (var i = 0; i < 60 && !_world.Calls.Contains("LeveDifficulty"); i++) { executor.Tick(); _world.Advance(0.5); }
+        for (var i = 0; i < 3; i++) { executor.Tick(); _world.Advance(0.5); }
+        Assert.Empty(demeter.Asked);
+
+        var place = Start + new Vector3(40, 0, 30);
+        if (shows) { _world.LeveMarkerSpots.Clear(); _world.LeveMarkerSpots.Add(place); }
+        for (var i = 0; i < 20 && demeter.Asked.Count == 0; i++) { executor.Tick(); _world.Advance(0.5); }
+        var spot = shows ? place : Start;
+        Assert.EndsWith($"spots {spot.X:F0},{spot.Z:F0}", Assert.Single(demeter.Asked));
+    }
+
+    [Fact]
+    public void A_gathering_leve_done_once_before_is_gathered_all_the_same()
+    {
+        var demeter = new LeveGatherer();
+        var executor = new StepExecutor(_world) { OwnGatherer = demeter };
+        _world.CompletedLeves.Add(Firewood.LeveId);                      // the game's mark, from the last time
+        _world.LeveJournal.Clear();
+        _world.LeveJournal[Firewood.LeveId] = new LeveJournalEntry(1, 0);
+        executor.BeginLeve(Firewood);
+        for (var i = 0; i < 60 && demeter.Asked.Count == 0; i++) { executor.Tick(); _world.Advance(0.5); }
+        Assert.Single(demeter.Asked);
+
+        _world.LeveJournal[Firewood.LeveId] = new LeveJournalEntry(255, 0);
+        _world.VisibleAddons.Add("SelectYesno");
+        for (var i = 0; i < 3 && executor.Status == StepStatus.Running; i++) { executor.Tick(); _world.Advance(0.5); }
+        Assert.Equal(StepStatus.Done, executor.Status);
+    }
+
+    [Theory]
+    [InlineData(1, StepStatus.Running)]     // under way again
+    [InlineData(255, StepStatus.Done)]      // done again
+    public void A_battle_leve_done_once_before_is_complete_by_its_journal_entry(byte sequence, StepStatus expected)
+    {
+        Trial(rule: 3);
+        _world.CompletedLeves.Add(LeveId);
+        _world.LeveJournal[LeveId] = new LeveJournalEntry(1, 0);
+        _executor.Begin(Note(), questId: Quest);
+        for (var i = 0; i < 40 && !_world.Calls.Contains("LeveDifficulty"); i++) { _executor.Tick(); _world.Advance(0.5); }
+        Assert.Contains("LeveDifficulty", _world.Calls);
+        _world.LeveJournal[LeveId] = new LeveJournalEntry(sequence, 0);
+        Ticks(4);
+        Assert.Equal(expected, _executor.Status);
+    }
+
+    [Fact]
+    public void A_gathering_leve_whose_places_run_out_first_fails_saying_so()
+    {
+        var demeter = new LeveGatherer();
+        var executor = new StepExecutor(_world) { OwnGatherer = demeter };
+        _world.LeveJournal.Clear();
+        _world.LeveJournal[Firewood.LeveId] = new LeveJournalEntry(0, 0);
+        executor.BeginLeve(Firewood);
+        for (var i = 0; i < 60 && demeter.Asked.Count == 0; i++) { executor.Tick(); _world.Advance(0.5); }
+
+        _world.LeveJournal[Firewood.LeveId] = new LeveJournalEntry(3, 0);
+        executor.Tick();
+        Assert.Equal(StepStatus.Failed, executor.Status);
+        Assert.Contains("35 × Chopped Firewood", executor.FailReason);
+        Assert.Equal(1, demeter.Stopped);
+    }
+
+    [Theory]
+    [InlineData(-70, true)]      // the mark hangs over the beach: the beach
+    [InlineData(-0.3f, false)]   // on its floor already: left alone
+    public void A_leve_start_hanging_in_the_air_is_gone_to_on_the_ground_below_it(float floorAt, bool grounded)
+    {
+        var floor = Start with { Y = Start.Y + floorAt };
+        var asked = new List<Vector3>();
+        _world.FloorBelowFn = from => { asked.Add(from); return floor; };
+        var executor = new StepExecutor(_world) { OwnGatherer = new LeveGatherer() };
+        _world.LeveJournal.Clear();
+        _world.LeveJournal[Firewood.LeveId] = new LeveJournalEntry(0, 0);
+        executor.BeginLeve(Firewood);
+        for (var i = 0; i < 60 && !_world.Calls.Contains("Initiate"); i++) { executor.Tick(); _world.Advance(0.5); }
+
+        Assert.Equal(grounded ? floor : Start, _world.LastMoveTarget);
+        Assert.True(Assert.Single(asked).Y > Start.Y);                   // from above the mark: its own floor counts
+        Assert.Contains("Initiate", _world.Calls);
+    }
+
+    [Theory]
+    [InlineData(2, true)]       // answered at the third asking
+    [InlineData(99, false)]     // never: the mark itself, and no more asking
+    public void The_floor_under_a_leve_start_is_asked_for_again_when_no_answer_comes(int silent, bool grounded)
+    {
+        var floor = Start with { Y = Start.Y - 70 };
+        var asked = 0;
+        _world.FloorBelowFn = _ => ++asked > silent ? floor : null;
+        var executor = new StepExecutor(_world) { OwnGatherer = new LeveGatherer() };
+        _world.LeveJournal.Clear();
+        _world.LeveJournal[Firewood.LeveId] = new LeveJournalEntry(0, 0);
+        executor.BeginLeve(Firewood);
+        for (var i = 0; i < 10; i++) { executor.Tick(); _world.Advance(0.5); }
+        Assert.Equal(3, asked);
+        Assert.Equal(grounded ? floor : Start, _world.LastMoveTarget);
+    }
+
+    [Fact]
+    public void Landing_under_a_leve_start_that_hangs_in_the_air_is_being_there()
+    {
+        // No floor answered for: up to the mark, down past it, and not up again.
+        var high = Firewood with { Start = Start with { Y = Start.Y + 70 } };
+        var ground = Start + new Vector3(1, 0, 1);
+        _world.CanFlyHere = true;
+        var executor = new StepExecutor(_world) { OwnGatherer = new LeveGatherer() };
+        _world.LeveJournal.Clear();
+        _world.LeveJournal[high.LeveId] = new LeveJournalEntry(0, 0);
+        executor.BeginLeve(high);
+        for (var i = 0; i < 20 && _world.LastMoveTarget is null; i++) { executor.Tick(); _world.Advance(0.5); }
+        Assert.Equal(high.Start, _world.LastMoveTarget);
+
+        _world.HoldsMount = _world.IsMounted = _world.IsInFlight = true;  // over the mark: it lands
+        _world.PlayerPosition = high.Start + new Vector3(1, 25, 1);
+        executor.Tick();
+        var moves = _world.Calls.Count(c => c.StartsWith("Move"));
+        _world.PlayerPosition = ground + new Vector3(0, 5, 0);           // a long way down, not a descent that is stuck
+        for (var i = 0; i < 14; i++) { executor.Tick(); _world.Advance(0.5); }
+        Assert.Contains("Dismount", _world.Calls);
+        _world.PlayerPosition = ground;
+        _world.HoldsMount = _world.IsMounted = _world.IsInFlight = false;
+        for (var i = 0; i < 30 && !_world.Calls.Contains("Initiate"); i++) { executor.Tick(); _world.Advance(0.5); }
+
+        Assert.Contains("Initiate", _world.Calls);
+        Assert.Equal(moves, _world.Calls.Count(c => c.StartsWith("Move")));
+    }
+
+    [Theory]
+    [InlineData(false)]   // There Are No Good Answers: hovering just under the mark, on a slope
+    [InlineData(true)]    // only a long way down: left to land
+    public void A_leve_start_no_mount_lands_on_is_started_from_open_ground_beside_it(bool stillComingDown)
+    {
+        _world.CanFlyHere = true;
+        // Rock no mount lands on, all but the north side; the mesh knows only the floor under it.
+        _world.FloorBelowFn = p => p with { Y = Start.Y - 2f };
+        _world.SolidBelowFn = p => p with { Y = p.Z < Start.Z - 5f ? Start.Y - 2f : Start.Y + 1.5f };
+        var executor = new StepExecutor(_world) { OwnGatherer = new LeveGatherer() };
+        _world.LeveJournal.Clear();
+        _world.LeveJournal[Firewood.LeveId] = new LeveJournalEntry(0, 0);
+        executor.BeginLeve(Firewood);
+        for (var i = 0; i < 20 && _world.LastMoveTarget is null; i++) { executor.Tick(); _world.Advance(0.5); }
+
+        _world.HoldsMount = _world.IsMounted = _world.IsInFlight = true;
+        _world.PlayerPosition = Start + new Vector3(0, stillComingDown ? 30f : -0.3f, 0);
+        for (var i = 0; i < 28 && _world.LastMoveTarget == Start; i++)
+        {
+            executor.Tick();
+            if (stillComingDown) _world.PlayerPosition -= new Vector3(0, 1f, 0);
+            _world.Advance(0.5);
+        }
+        if (stillComingDown)
+        {
+            Assert.Equal(Start, _world.LastMoveTarget);
+            return;
+        }
+        var over = _world.LastMoveTarget!.Value;
+        Assert.EndsWith("fly=True", _world.Calls.Last(c => c.StartsWith("Move")));
+        Assert.True(over.Y > Start.Y + 4f);                              // from above, not along the rock
+        Assert.True(over.Z < Start.Z - 6f);                              // the open side
+        var moves = _world.Calls.Count(c => c.StartsWith("Move"));
+        _world.PlayerPosition = over;
+        for (var i = 0; i < 4; i++) { executor.Tick(); _world.Advance(0.5); }
+        _world.PlayerPosition = over with { Y = Start.Y - 2f };
+        _world.HoldsMount = _world.IsMounted = _world.IsInFlight = false;
+        _world.IsMoving = false;
+        for (var i = 0; i < 30 && !_world.Calls.Contains("Initiate"); i++) { executor.Tick(); _world.Advance(0.5); }
+        Assert.Contains("Initiate", _world.Calls);
+        Assert.Equal(moves, _world.Calls.Count(c => c.StartsWith("Move")));   // not back to the mark
     }
 
     [Fact]

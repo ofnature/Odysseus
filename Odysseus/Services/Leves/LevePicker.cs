@@ -139,9 +139,45 @@ public static class LevePicker
     }
 
     /// <summary>
+    /// A Fisher's leve: the best paid for each allowance, as a crafter's, whose fish can be caught now.
+    /// One run at a time; it is taken before it is fished for.
+    /// </summary>
+    /// <param name="whyNot">Why a leve's fish cannot be caught now; empty when they can. Asked best leve first, until one can.</param>
+    public static LevePickResult PickFish(int level, int allowances, bool forGil, IEnumerable<CraftLeveInfo> leves,
+        Func<Levemete, bool> unlocked, Func<CraftLeveInfo, string> whyNot)
+    {
+        var known = leves.Where(l => l.Fished && l.Level <= level && l.Levemete is not null).ToList();
+        if (known.Count == 0)
+            return new LevePickResult(null, $"No fishing leve to take at level {level} or below.", null);
+        var open = known.Where(l => unlocked(l.Levemete!)).ToList();
+        if (open.Count == 0)
+        {
+            var names = string.Join(", ", known.OrderByDescending(l => l.Level).Select(l => l.Levemete!.Name).Distinct().Take(3));
+            return new LevePickResult(null, $"Every leve for this class is behind a locked levemete — unlock {names}.", null);
+        }
+        var affordable = open.Where(l => l.AllowanceCost <= allowances).ToList();
+        if (affordable.Count == 0)
+            return new LevePickResult(null, $"{allowances} allowance(s) to spend; the cheapest leve costs {open.Min(l => l.AllowanceCost)}.", null);
+
+        string? refusal = null;
+        foreach (var leve in affordable
+                     .OrderByDescending(l => (forGil ? GilPerRun(l, false) : ExpPerRun(l, false)) / l.AllowanceCost)
+                     .ThenBy(l => l.CraftsPerRun).ThenBy(l => l.LeveId))
+        {
+            var why = whyNot(leve);
+            if (why.Length == 0)
+                return new LevePickResult(new LevePick(leve, [], 1, ExpPerRun(leve, false), GilPerRun(leve, false)), string.Empty, null);
+            refusal ??= $"{leve.Name}: {why}";
+        }
+        return new LevePickResult(null, $"No fishing leve whose fish can be caught now — {refusal}.", null);
+    }
+
+    /// <summary>
     /// A Miner's or Botanist's leve: the highest-level one the class can take from a levemete that is
     /// open to it. The sheets give gathering leves no experience — the game reckons it from the
-    /// level — so the highest pays best. One that counts items comes before one that counts places.
+    /// level — so the highest pays best. At one level, a leve that only counts items (rule 2) comes
+    /// first, its nodes coming back until there are enough; then one that only counts places (1); one
+    /// that wants its items out of a set number of places (3) can run out of places first.
     /// </summary>
     public static GatherLevePickResult PickGather(uint classJobId, int level, IEnumerable<GatherLeveInfo> leves, Func<Levemete, bool> unlocked)
     {
@@ -156,7 +192,7 @@ public static class LevePicker
         }
         var best = open
             .OrderByDescending(l => l.Level)
-            .ThenBy(l => l.Gather.Count > 0 ? 0 : 1)
+            .ThenBy(l => l.Rule switch { 2 => 0, 1 => 1, _ => 2 })
             .ThenBy(l => l.LeveId)
             .First();
         return new GatherLevePickResult(best, string.Empty);

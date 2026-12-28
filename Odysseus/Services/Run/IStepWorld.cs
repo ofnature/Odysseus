@@ -67,6 +67,9 @@ public interface IStepWorld
     /// <summary>The zone's navmesh is built. Movement before this silently does nothing.</summary>
     bool NavmeshReady { get; }
 
+    /// <summary>False while the service that works out Ariadne's paths is not answering: no path then means nothing.</summary>
+    bool PathingAnswers { get; }
+
     /// <summary>
     /// The nearest point on the loaded mesh within <paramref name="within"/> yalms of
     /// <paramref name="near"/> that is reachable from where the player stands; null when there is
@@ -75,6 +78,12 @@ public interface IStepWorld
     /// before the rest has to be walked blind.
     /// </summary>
     Vector3? NearestReachablePoint(Vector3 near, float within);
+
+    /// <summary>The highest walkable floor at or below a point, however far down; null when there is none.</summary>
+    Vector3? FloorBelow(Vector3 from);
+
+    /// <summary>The first solid thing under a point — floor, rock or roof — from the game's own collision.</summary>
+    Vector3? SolidBelow(Vector3 from);
 
     /// <summary>
     /// The nearest aethernet shard in a zone as the city map places it — for when none is loaded
@@ -390,6 +399,9 @@ public interface IStepWorld
 
     bool InCombat { get; }
 
+    /// <summary>Where the game shows the rest icon: a city, or the camp around an aetheryte. True when it cannot be read.</summary>
+    bool InSanctuary { get; }
+
     /// <summary>
     /// Daedalus has been switched off by the user and will not fight. A combat step does not pull
     /// while this holds: the pull re-targets every tick, and with no one fighting it would never stop
@@ -462,7 +474,7 @@ public interface IStepWorld
     /// Where the map marks the leve's locations in this zone — the circles a Round leve sends the
     /// character between. Empty when the map shows none.
     /// </summary>
-    System.Collections.Generic.IReadOnlyList<Vector3> LeveMarkers(ushort leveId, string leveName);
+    System.Collections.Generic.IReadOnlyList<Vector3> LeveMarkers(ushort leveId);
 
     /// <summary>
     /// Targets and engages the nearest enemy that has the object with this base id as its target —

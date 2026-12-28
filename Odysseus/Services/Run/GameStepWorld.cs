@@ -95,7 +95,15 @@ public sealed unsafe class GameStepWorld : IStepWorld, IConditionWorld, IChocobo
 
     public bool NavmeshReady => _vnav.IsReady;
 
+    public bool PathingAnswers => _vnav.ServiceAnswers;
+
     public Vector3? NearestReachablePoint(Vector3 near, float within) => _vnav.NearestReachablePoint(near, within, within);
+
+    public Vector3? FloorBelow(Vector3 from) => _vnav.FloorBelow(from);
+
+    public Vector3? SolidBelow(Vector3 from)
+        => FFXIVClientStructs.FFXIV.Common.Component.BGCollision.BGCollisionModule.RaycastMaterialFilter(from, -Vector3.UnitY, out var hit, 200f)
+            ? hit.Point : null;
 
     public bool RebuildNavmesh() => _vnav.Rebuild();
 
@@ -549,24 +557,11 @@ public sealed unsafe class GameStepWorld : IStepWorld, IConditionWorld, IChocobo
         }
     }
 
-    /// <summary>A hop costs a cast and a loading screen: worth this much walking.</summary>
-    private const float CityHopCost = 60f;
-    private const float CityHopMin = 100f;
-
     public string? CityHop(uint territoryId, Vector3 from, Vector3 to)
     {
         try
         {
-            var shards = _aetherytes.MappedShardsIn(territoryId);
-            if (shards.Count < 2) return null;
-            static float Flat(Vector3 a, Vector2 b) => Vector2.Distance(new Vector2(a.X, a.Z), b);
-            var direct = Vector2.Distance(new Vector2(from.X, from.Z), new Vector2(to.X, to.Z));
-            if (direct < CityHopMin) return null;
-            var nearHere = shards.MinBy(s => Flat(from, s.At));
-            var nearGoal = shards.MinBy(s => Flat(to, s.At));
-            if (nearHere.Id == nearGoal.Id || Attuned([nearGoal.Id]) is null) return null;
-            var via = Flat(from, nearHere.At) + Flat(to, nearGoal.At) + CityHopCost;
-            return via < direct * 0.75f ? nearGoal.Name : null;
+            return Travel.CityHops.Pick(_aetherytes.MappedStopsIn(territoryId), from, to, id => Attuned([id]) is not null);
         }
         catch
         {
@@ -1092,7 +1087,9 @@ public sealed unsafe class GameStepWorld : IStepWorld, IConditionWorld, IChocobo
             return new TravelRoute(direct, null, territoryId);
 
         // No aetheryte in the zone. It may still be half a city, reachable only across the aethernet.
-        if (_aetherytes.ShardIn(territoryId, near) is not { } shard)
+        // The nearest one attuned: a hop to one that is not is refused.
+        var shards = _aetherytes.ShardsIn(territoryId, near);
+        if ((shards.FirstOrDefault(s => Attuned([s.Id]) is not null) ?? shards.FirstOrDefault()) is not { } shard)
             return null;
 
         // Already on that network — one hop and nothing else.
@@ -1584,6 +1581,22 @@ public sealed unsafe class GameStepWorld : IStepWorld, IConditionWorld, IChocobo
 
     public bool InCombat => _condition[ConditionFlag.InCombat];
 
+    public bool InSanctuary
+    {
+        get
+        {
+            try
+            {
+                var info = TerritoryInfo.Instance();
+                return info == null || info->InSanctuary;
+            }
+            catch
+            {
+                return true;
+            }
+        }
+    }
+
     public bool DaedalusDisabledByUser => _daedalus.IsDisabledByUser();
 
     public bool IsReady
@@ -1993,7 +2006,16 @@ public sealed unsafe class GameStepWorld : IStepWorld, IConditionWorld, IChocobo
     /// <summary>How many of its markers matched each leve when they were last written to the log.</summary>
     private readonly Dictionary<ushort, int> _leveMarkersDumped = [];
 
-    public IReadOnlyList<Vector3> LeveMarkers(ushort leveId, string leveName)
+    /// <summary>The icon of a leve's circle on the map.</summary>
+    private const uint LeveCircleIcon = 60492;
+
+    /// <summary>
+    /// Told by the icon, never by the marker's name. The name is a pointer the game frees while it
+    /// swaps the markers after Initiate, and reading it took the client down (newtoon2, 2026-12-21:
+    /// an access violation, which no catch stops). The icon picked the same markers as the name in
+    /// all 21 reads the logs held by then.
+    /// </summary>
+    public IReadOnlyList<Vector3> LeveMarkers(ushort leveId)
     {
         var found = new List<Vector3>();
         try
@@ -2004,9 +2026,8 @@ public sealed unsafe class GameStepWorld : IStepWorld, IConditionWorld, IChocobo
             {
                 if (m == null || m->TerritoryTypeId != territory)
                     return;
-                var tip = m->TooltipString != null ? m->TooltipString->ToString() : string.Empty;
-                seen.Add($"icon {m->IconId} objective {m->ObjectiveId} level {m->LevelId} at {m->Position.X:F0},{m->Position.Y:F0},{m->Position.Z:F0} r{m->Radius:F0} \"{tip}\"");
-                if (m->ObjectiveId == leveId || (tip.Length > 0 && tip.Contains(leveName, StringComparison.OrdinalIgnoreCase)))
+                seen.Add($"icon {m->IconId} objective {m->ObjectiveId} level {m->LevelId} at {m->Position.X:F0},{m->Position.Y:F0},{m->Position.Z:F0} r{m->Radius:F0}");
+                if (m->IconId == LeveCircleIcon)
                     if (!found.Any(f => Vector3.Distance(f, m->Position) < 1f))
                         found.Add(m->Position);
             }

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
@@ -34,9 +35,11 @@ public sealed class DeliveriesWindow : OdysseusWindow
     private readonly IDeliveryRequests _requests;
     private readonly OdysseusConfig _config;
     private readonly IGatherer _gatherer;
+    private readonly Services.Gathering.IOwnGatherer _demeter;
     private readonly IScripShop _shop;
     private readonly SpendPlanner _spending;
     private readonly SpendRunner _spender;
+    private readonly Action<string> _log;
     private readonly Action _save;
 
     /// <summary>
@@ -45,6 +48,12 @@ public sealed class DeliveriesWindow : OdysseusWindow
     /// whole sequence, and cheap to undo if it goes wrong.
     /// </summary>
     private bool _oneShot = true;
+
+    /// <summary>The plan and the books left to learn, read again every second: it asks the game about every book.</summary>
+    private SpendPlan _plan = SpendPlan.Nothing(string.Empty);
+    private List<ScripOffer> _recipesLeft = [], _folkloreLeft = [];
+    private string _saidLeft = string.Empty;
+    private DateTime _planned;
 
     private string _status = string.Empty;
     private string _blockedReason = string.Empty;
@@ -58,7 +67,7 @@ public sealed class DeliveriesWindow : OdysseusWindow
 
     public DeliveriesWindow(DeliveryCatalog catalog, IDeliveryState state, IDeliveryBonus bonus, ScripLedger scrips,
         CrafterChoice artisan, UnlockPlanner unlock, DeliveryRunner runner, IDeliveryRequests requests,
-        OdysseusConfig config, Action save, IGatherer gatherer, IScripShop shop, SpendPlanner spending, SpendRunner spender)
+        OdysseusConfig config, Action save, IGatherer gatherer, Services.Gathering.IOwnGatherer demeter, IScripShop shop, SpendPlanner spending, SpendRunner spender, Action<string> log)
         : base("Odysseus Deliveries##OdysseusDeliveries")
     {
         _catalog = catalog;
@@ -72,9 +81,11 @@ public sealed class DeliveriesWindow : OdysseusWindow
         _config = config;
         _save = save;
         _gatherer = gatherer;
+        _demeter = demeter;
         _shop = shop;
         _spending = spending;
         _spender = spender;
+        _log = log;
         Size = new Vector2(760, 620);
         SizeCondition = ImGuiCond.FirstUseEver;
         SizeConstraints = new WindowSizeConstraints { MinimumSize = new Vector2(560, 320), MaximumSize = new Vector2(1400, 1400) };
@@ -155,7 +166,13 @@ public sealed class DeliveriesWindow : OdysseusWindow
         }
 
         ImGui.SameLine(0f, 6f);
-        if (_gatherer.Available)
+        if (_demeter.Enabled)
+        {
+            OdysseusTheme.StateChip("Demeter ready");
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Demeter gathers and fishes what the clients ask for.");
+        }
+        else if (_gatherer.Available)
         {
             OdysseusTheme.StateChip("GatherBuddy ready");
             if (ImGui.IsItemHovered())
@@ -166,7 +183,7 @@ public sealed class DeliveriesWindow : OdysseusWindow
         }
         else
         {
-            OdysseusTheme.Chip("GatherBuddy missing", OdysseusTheme.YellowDark, OdysseusTheme.TextPrimary);
+            OdysseusTheme.Chip(_config.OwnGathering ? "Demeter missing" : "GatherBuddy missing", OdysseusTheme.YellowDark, OdysseusTheme.TextPrimary);
             if (ImGui.IsItemHovered())
                 ImGui.SetTooltip("Gather deliveries will stop and tell you what to collect.");
         }
@@ -364,13 +381,14 @@ public sealed class DeliveriesWindow : OdysseusWindow
         ImGui.SameLine();
         RouteButton(client, DeliveryRoute.Fish, bonus, remaining, FontAwesomeIcon.Fish, "Fish", 62f);
 
-        // GatherBuddy cannot be told what to fetch, so the way to make the handoff work every week
-        // is to seed its list with everything this client can ever ask for. That set is small.
+        // Without Demeter: GatherBuddy cannot be told what to fetch, so the way to make the handoff work
+        // every week is to seed its list with everything this client can ever ask for. That set is small.
         ImGui.SameLine();
         if (OdysseusTheme.IconButton($"##gl{client.Index}", FontAwesomeIcon.ListUl,
-                "Everything this client can ask for on the gather and fish routes —\n" +
-                "add these to a GatherBuddy auto-gather list once and the handoff\n" +
-                "works whatever the week rolls."))
+                _demeter.Enabled ? "Everything this client can ask for on the gather and fish routes."
+                    : "Everything this client can ask for on the gather and fish routes —\n" +
+                      "add these to a GatherBuddy auto-gather list once and the handoff\n" +
+                      "works whatever the week rolls."))
             _gatherListFor = _gatherListFor == client.Index ? 0 : client.Index;
 
         if (_gatherListFor == client.Index)
@@ -390,7 +408,7 @@ public sealed class DeliveriesWindow : OdysseusWindow
         else
         {
             ImGui.TextColored(OdysseusTheme.TextSecondary,
-                $"{client.Name} rank {rank} can ask for any of these. Add them to a GatherBuddy auto-gather list:");
+                $"{client.Name} rank {rank} can ask for any of these{(_demeter.Enabled ? ":" : ". Add them to a GatherBuddy auto-gather list:")}");
             foreach (var row in rows)
                 ImGui.TextColored(OdysseusTheme.TextDisabled,
                     $"  [{row.Route}] {row.ItemName}  ·  id {row.ItemId}  ·  collectability {row.CollectabilityLow}+");
@@ -429,6 +447,7 @@ public sealed class DeliveriesWindow : OdysseusWindow
             : route == DeliveryRoute.Fish
                 ? "Demeter fishes them at the collectability asked for (\"Gather with Demeter\" in Settings);\n" +
                   "without it, have them in the bag — Odysseus handles the travel and the turn-in."
+                : _demeter.Enabled ? "Demeter gathers them at the collectability asked for."
                 : "Demeter gathers them at the collectability asked for when it is installed; otherwise\n" +
                   "GatherBuddy's auto-gather is switched on, or have them in the bag.";
 
@@ -436,18 +455,13 @@ public sealed class DeliveriesWindow : OdysseusWindow
             ? $"{label}{(hasBonus ? " (bonus week)" : "")} — pays {payout} each.\n{asking}\n" +
               (_oneShot ? "Test run: one delivery, then stop." : $"Runs all {remaining} remaining.") +
               $"\n{sourcing}"
-            : reason;
+            : _config.AutoSpendScrips ? reason + "\nSpends the scrips that are full first, then delivers." : reason;
 
         if (!OdysseusTheme.IconTextButton(icon, label, colour, tip ?? string.Empty, new Vector2(width, 22)))
             return;
 
-        if (!allowed)
-        {
-            _blockedReason = reason ?? "At the scrip cap.";
-            _blockedKind = DeliveryStop.ScripCap;
-            _openBlockedPopup = true;
-        }
-        else if (!_runner.Start(client, route, _oneShot ? 1 : 0))
+        // At the cap too: the run spends scrips first when it may, and refuses with the reason when not.
+        if (!_runner.Start(client, route, _oneShot ? 1 : 0))
         {
             _blockedReason = _runner.StatusLine;
             _blockedKind = _runner.StoppedBecause;
@@ -527,20 +541,29 @@ public sealed class DeliveriesWindow : OdysseusWindow
         }
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip("Off, nothing is ever bought without pressing Spend.\n" +
-                             "On, the rules below run themselves rather than letting a run stall at the cap.");
+                             "On, a delivery run at the cap goes and buys what is ticked below with the scrips that are full,\n" +
+                             "then carries on with the deliveries.");
 
         ImGui.Indent(18f);
 
-        var books = _config.SpendOnMasterBooks;
-        if (ImGui.Checkbox("Master recipe tomes I have not read", ref books))
+        var recipes = _config.SpendOnRecipeBooks;
+        if (ImGui.Checkbox($"Crafters' scrips: master recipe books I don't know ({_recipesLeft.Count} left)###recipebooks", ref recipes))
         {
-            _config.SpendOnMasterBooks = books;
+            _config.SpendOnRecipeBooks = recipes;
+            _planned = default;
             _save();
         }
         if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("Bought cheapest first, one copy each, and only if unread.\n" +
-                             "The one rule that empties itself — once they are all read it stops.\n" +
-                             "Gathering folklore tomes are not detected; tick those below instead.");
+            ImGui.SetTooltip("One of each, cheapest first. A book this character knows, or has in the bags, is never bought.\nThey are not read for you." + Names(_recipesLeft));
+        var folklore = _config.SpendOnFolklore;
+        if (ImGui.Checkbox($"Gatherers' scrips: regional folklore I don't know ({_folkloreLeft.Count} left)###folklore", ref folklore))
+        {
+            _config.SpendOnFolklore = folklore;
+            _planned = default;
+            _save();
+        }
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("One of each, cheapest first. A tome this character knows, or has in the bags, is never bought.\nThe ones from before Dawntrail are sold in Old Sharlayan, the Crystarium, Foundation and Kugane." + Names(_folkloreLeft));
 
         DrawSpendList();
 
@@ -557,7 +580,17 @@ public sealed class DeliveriesWindow : OdysseusWindow
         ImGui.Unindent(18f);
 
         // The plan is shown before it is run, and it is the same plan the auto trigger would use.
-        var plan = _spending.Plan(_config.SpendOnMasterBooks, _config.SpendList, _config.SpendReserve);
+        if (DateTime.UtcNow - _planned > TimeSpan.FromSeconds(1))
+        {
+            _planned = DateTime.UtcNow;
+            _plan = _spending.Plan(_config.SpendOnRecipeBooks, _config.SpendOnFolklore, _config.SpendList, _config.SpendReserve);
+            _recipesLeft = _shop.Offers.Where(o => o.Book == ScripBook.Recipes && _spending.Unknown(o)).OrderBy(o => o.Cost).ToList();
+            _folkloreLeft = _shop.Offers.Where(o => o.Book == ScripBook.Folklore && _spending.Unknown(o)).OrderBy(o => o.Cost).ToList();
+            var left = $"Books not known and not in the bags: {_recipesLeft.Count} master recipe ({string.Join(", ", _recipesLeft.Select(o => o.Name))}); " +
+                       $"{_folkloreLeft.Count} folklore ({string.Join(", ", _folkloreLeft.Select(o => o.Name))}).";
+            if (left != _saidLeft) _log(_saidLeft = left);
+        }
+        var plan = _plan;
         ImGui.Spacing();
 
         if (!_spender.IsFinished)
@@ -570,8 +603,8 @@ public sealed class DeliveriesWindow : OdysseusWindow
                      plan.IsEmpty ? OdysseusTheme.NeutralDark : OdysseusTheme.GreenDark,
                      plan.IsEmpty ? plan.Summary : plan.Summary + "\n" + string.Join("\n",
                          plan.Lines.Select(l => $"  {l.Quantity} × {l.Offer.Name} — {l.Total:N0}")) +
-                     "\nStand at a scrip vendor; Odysseus does not travel to them.",
-                     new Vector2(110, 22)) && !plan.IsEmpty)
+                     "\nTravels to the exchange and buys them.",
+                     new Vector2(110, 22)) && !plan.IsEmpty && _runner.IsFinished)
         {
             if (!_spender.Start(plan))
             {
@@ -585,6 +618,11 @@ public sealed class DeliveriesWindow : OdysseusWindow
         var line = _spender.IsFinished ? plan.Summary : _spender.StatusLine;
         ImGui.TextColored(plan.IsEmpty && _spender.IsFinished ? OdysseusTheme.TextDisabled : OdysseusTheme.TextSecondary, line);
     }
+
+    /// <summary>The books left, for a tooltip; as many as fit on a screen.</summary>
+    private static string Names(List<ScripOffer> books)
+        => books.Count == 0 ? "\n\nNone left." : "\n\nLeft:\n" + string.Join("\n", books.Take(30).Select(o => $"  {o.Name} ({o.Cost:N0})"))
+            + (books.Count > 30 ? $"\n  and {books.Count - 30} more" : "");
 
     private void DrawSpendList()
     {
@@ -611,7 +649,7 @@ public sealed class DeliveriesWindow : OdysseusWindow
         if (ImGui.BeginCombo("##addspend", "Add an item…"))
         {
             foreach (var offer in _shop.Offers
-                         .Where(o => !o.IsBook && _config.SpendList.All(e => e.ItemId != o.ItemId))
+                         .Where(o => o.Book == ScripBook.None && _config.SpendList.All(e => e.ItemId != o.ItemId))
                          .OrderBy(o => o.Name))
             {
                 if (!ImGui.Selectable($"{offer.Name} — {offer.Cost:N0}##{offer.ItemId}")) continue;

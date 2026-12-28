@@ -56,6 +56,8 @@ public sealed class OdysseusPlugin : IDalamudPlugin
     private readonly Services.Deliveries.DeliveryRunner _deliveryRunner;
     private readonly Services.Leves.LeveRunner _leveRunner;
     private readonly Services.Deliveries.SpendRunner _spender;
+    private readonly Services.Deliveries.ScripShop _scripShop;
+    private System.DateTime _booksAsked;
     private readonly RewardLedger _rewardLedger;
     private readonly RewardSeller _seller;
     private readonly GameChestWorld _chestWorld;
@@ -97,6 +99,7 @@ public sealed class OdysseusPlugin : IDalamudPlugin
     private readonly Services.Work.WorkList _workList = new();
     private readonly Services.Work.WorkRunner _workRunner;
     private readonly WorkbenchWindow _workbenchWindow;
+    private readonly Services.Leves.ShopTest _shopTest;
 #endif
     private readonly FleetWindow _fleetWindow;
     private readonly PathEditorWindow _pathEditorWindow;
@@ -108,6 +111,7 @@ public sealed class OdysseusPlugin : IDalamudPlugin
     /// <summary>Another plugin's stop after the run in hand (Argus, before it moves the character), over IPC.</summary>
     private readonly Services.Run.StopRequest _stopRequest = new();
     private Services.Ipc.CharonCutsceneIpc _charonCutscenes = null!;
+    private Services.Ipc.CharonTurnInIpc _charonTurnIns = null!;
     private Services.Run.QuestWindowHelper _questWindows = null!;
     private Windows.QuestTargetOverlay _questTargets = null!;
     private readonly RecorderFeed _recorderFeed;
@@ -156,7 +160,7 @@ public sealed class OdysseusPlugin : IDalamudPlugin
             () => _config.CraftProvider);
         var gatherBuddy = new GatherBuddyIpc(PluginInterface, message => Warn(message));
         var recipes = new Services.Deliveries.RecipeLookup(DataManager, message => Warn(message));
-        var ingredients = new Services.Deliveries.IngredientSource(DataManager, message => Warn(message));
+        var ingredients = new Services.Deliveries.IngredientSource(DataManager, quest => _quests.IsComplete((ushort)quest), message => Warn(message));
         var making = new ItemMaking(artisan, gatherBuddy, recipes, ingredients,
             () => _config.DeliveryCraftJob, () => deliveryWorld.CurrentCraftType, id => deliveryWorld.ItemCount(id));
         var vnav = new VnavIpc(PluginInterface, message => Warn(message)) { Provider = _config.PathingProvider };
@@ -186,6 +190,7 @@ public sealed class OdysseusPlugin : IDalamudPlugin
             SaveConfig();
         _questWindows = new Services.Run.QuestWindowHelper(_world);
         _charonCutscenes = new Services.Ipc.CharonCutsceneIpc(PluginInterface);
+        _charonTurnIns = new Services.Ipc.CharonTurnInIpc(PluginInterface);
         _world.RewardOrder = () => Services.Run.RewardPicker.Normalise(_config.RewardPickOrder);
         _world.SaveRefusals = SaveConfig;
         Service.ChatGui.ChatMessage += OnChatMessage;
@@ -380,12 +385,20 @@ public sealed class OdysseusPlugin : IDalamudPlugin
         _workbenchWindow = new WorkbenchWindow(_tribes, _deliveries, _workList, _workRunner, _world);
 #endif
 
-        var scripShop = new Services.Deliveries.ScripShop(DataManager, scrips.Kinds, message => Warn(message));
-        var spending = new Services.Deliveries.SpendPlanner(scripShop, scrips, id => deliveryWorld.ItemCount(id));
-        _spender = new Services.Deliveries.SpendRunner(deliveryWorld, message => Say(message));
+        var scripExchange = new Services.Leves.ScripExchange(_world, GameGui, DataManager, scrips.Kinds, _quests.IsComplete, message => Warn(message));
+        var folkloreExchange = new Services.Leves.ScripExchange(_world, GameGui, DataManager, scrips.Kinds, _quests.IsComplete, message => Warn(message), folklore: true);
+        var spendTravel = new StepExecutor(_world, dialogue, () => _config.AcceptRewardOvercap);
+        var spendBuyers = new[] { scripExchange, folkloreExchange }
+            .Select(shop => new Services.Leves.MaterialBuyer(_world, shop, spendTravel, message => Say(message))).ToList();
+        _scripShop = new Services.Deliveries.ScripShop(DataManager, scrips.Kinds, [scripExchange, folkloreExchange], message => Warn(message));
+        var spending = new Services.Deliveries.SpendPlanner(_scripShop, scrips, id => deliveryWorld.ItemCount(id), () => _world.FreeBagSlots);
+        _spender = new Services.Deliveries.SpendRunner(spendBuyers, id => deliveryWorld.ItemCount(id), message => Say(message));
+        _deliveryRunner.Spender = _spender;
+        _deliveryRunner.PlanSpending = only => _config.AutoSpendScrips
+            ? spending.Plan(_config.SpendOnRecipeBooks, _config.SpendOnFolklore, _config.SpendList, _config.SpendReserve, only) : null;
         _deliveriesWindow = new DeliveriesWindow(_deliveries, deliveryState, deliveryBonus, scrips,
-            artisan, unlockPlanner, _deliveryRunner, deliveryRequests, _config, SaveConfig, gatherBuddy,
-            scripShop, spending, _spender);
+            artisan, unlockPlanner, _deliveryRunner, deliveryRequests, _config, SaveConfig, gatherBuddy, _ownGatherer,
+            _scripShop, spending, _spender, message => Say(message));
 
         // Crafting and gathering leves: the levelling run, and the levemetes' unlock quests. Gathering
         // leves are gathered by Demeter. The catalogue reads every NPC once, on a background task; the
@@ -399,15 +412,40 @@ public sealed class OdysseusPlugin : IDalamudPlugin
                 SaveConfig();
             },
         };
+        var leveTravel = new StepExecutor(_world, dialogue, () => _config.AcceptRewardOvercap) { OwnGatherer = _ownGatherer };
         _leveRunner = new Services.Leves.LeveRunner(_world,
             new Services.Leves.LeveWorld(GameGui, DataManager, message => Warn(message)),
-            leveState, leveCatalog, artisan, recipes, ingredients,
-            new StepExecutor(_world, dialogue, () => _config.AcceptRewardOvercap) { OwnGatherer = _ownGatherer }, message => Say(message))
+            leveState, leveCatalog, artisan, recipes, ingredients, leveTravel, message => Say(message))
         {
             StopRequest = _stopRequest,
+            Warn = message => { try { Service.ChatGui.PrintError($"[Odysseus] {message}"); } catch { /* chat is never worth a fault */ } },
+            Hunter = new Services.Ipc.OrionIpc(PluginInterface, message => Warn(message)),
+            IsFish = DataManager.GetExcelSheet<Lumina.Excel.Sheets.FishParameter>().Select(f => f.Item.RowId).Where(id => id != 0).ToHashSet().Contains,
+            Buyers = new Services.Leves.IMaterialShop[]
+            {
+                new Services.Leves.SealShop(GameGui, DataManager, message => Warn(message)),
+                scripExchange,
+                new Services.Leves.GemstoneTraders(_world, GameGui, DataManager, message => Warn(message)),
+            }.Select(shop => new Services.Leves.MaterialBuyer(_world, shop, leveTravel, message => Say(message))).ToList(),
+            Shopper = new Services.Gear.GearShopper(_world, new Services.Gear.GearShelf(DataManager, ingredients, message => Warn(message)),
+                new Services.Gear.WornGear(DataManager), new Services.Gear.CharonGearIpc(PluginInterface), leveTravel, message => Say(message))
+            {
+                Chest = new Services.Gear.ToolChest(message => Warn(message)),
+                // It says itself what was sold, by name.
+                SellWorld = new GameSellWorld(DataManager, () => deliveryWorld.IsShopOpen(0), itemId => deliveryWorld.ItemCount(itemId), _ => { }),
+            },
         };
         _levesWindow = new LevesWindow(_config, SaveConfig, leveCatalog, leveState, recipes,
             unlockPlanner, _leveRunner, () => leveState.CharacterId);
+#if DEBUG
+        _shopTest = new Services.Leves.ShopTest(_world,
+            (windows, on) => (_clickRecorder ??= new CallbackRecorder(GameInterop, message => Say(message))).Set(windows, on),
+            _world.DescribeAddonValues, message => Say(message));
+        _workbenchWindow.DrawShopTest = new ShopTestPanel(_shopTest, [.. _leveRunner.Buyers, spendBuyers[1]],
+            () => DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>().Select(i => i.RowId),
+            () => leveState.CharacterId,
+            () => !_config.Enabled ? "Odysseus is switched off." : AnythingOfOursRunning() ? "Something of Odysseus's is running." : null).Draw;
+#endif
 
         var currents = _currents = new Services.Flight.AetherCurrentCatalog(DataManager, _pathStore, message => Warn(message));
         var flightState = _flight = new Services.Flight.FlightState(message => Warn(message));
@@ -864,6 +902,8 @@ public sealed class OdysseusPlugin : IDalamudPlugin
         // "Leave it to Charon" holds no lease: the box's own toggle decides.
         _charonCutscenes.Tick(_config.Enabled && _controller.State.IsDriving() && _config.Cutscenes != CutsceneChoice.LeaveToCharon,
             _config.Cutscenes == CutsceneChoice.Skip, System.DateTime.UtcNow);
+        // Hand-over windows are filled here during a run (or for a plugin that leased it): never by both.
+        _charonTurnIns.Tick(_config.Enabled && (AnythingOfOursRunning() || _assist.IsActive(System.DateTime.UtcNow)), System.DateTime.UtcNow);
         // Quest windows when questing by hand: only while nothing of ours is driving.
         _questWindows.Tick(_config.Enabled && _config.QuestWindowsOutsideRuns, AnythingOfOursRunning(), System.DateTime.UtcNow);
         // Another plugin's lease (Parcae's turn-ins): asked for explicitly, so not behind our own switches.
@@ -905,6 +945,13 @@ public sealed class OdysseusPlugin : IDalamudPlugin
             return;
         }
 
+        // Automatic spending plans without warning, and the game's first answer about a book is not a clear one.
+        if (_config.AutoSpendScrips && ClientState.IsLoggedIn && System.DateTime.UtcNow - _booksAsked > System.TimeSpan.FromSeconds(2))
+        {
+            _booksAsked = System.DateTime.UtcNow;
+            _scripShop.Warm();
+        }
+
         // The dialogue chores every run needs each frame, whoever owns it below: the subtitle
         // box advanced, the skip-cutscene prompt answered. Built-in, so a client without
         // TextAdvance still talks its way through.
@@ -927,7 +974,8 @@ public sealed class OdysseusPlugin : IDalamudPlugin
         if (!_attuner.IsFinished) { NameFrameOwner($"attuning ({_attuner.StatusLine})"); _attuner.Tick(); return; }
 
         // Spending owns the frame while it runs; it is short and never touches the controller.
-        if (!_spender.IsFinished) { NameFrameOwner($"scrip spending ({_spender.State}: {_spender.StatusLine})"); _spender.Tick(); return; }
+        // A delivery run that is making room under the cap ticks it itself.
+        if (!_spender.IsFinished && _deliveryRunner.IsFinished) { NameFrameOwner($"scrip spending ({_spender.State}: {_spender.StatusLine})"); _spender.Tick(); return; }
 
         _ownGatherer.Enabled = _config.OwnGathering;
         _vnav.Provider = _config.PathingProvider;
@@ -935,6 +983,12 @@ public sealed class OdysseusPlugin : IDalamudPlugin
         _presence.DutyAiProvider = _config.DutyAiProvider;
         _world.DutyAiProvider = _config.DutyAiProvider;
         _world.MinervaPreset = _config.MinervaPreset;
+
+#if DEBUG
+        // The shop test drives the leves' own buyers. Its recorder also looks while nothing is being bought.
+        _shopTest.Tick();
+        if (_shopTest.Busy) { NameFrameOwner($"the shop test ({_shopTest.Status})"); return; }
+#endif
 
         // A delivery run owns the frame outright — it never uses the quest controller.
         if (_deliveryRunner.State is not (Services.Deliveries.DeliveryRunState.Idle or Services.Deliveries.DeliveryRunState.Done
@@ -1144,6 +1198,10 @@ public sealed class OdysseusPlugin : IDalamudPlugin
                 _tribeQueue.Clear();
                 _tribeRunner.Stop();
                 _leveRunner.Stop();
+                _spender.Stop();
+#if DEBUG
+                _shopTest.Stop();
+#endif
                 _controller.Stop();
                 break;
             default:
@@ -1200,6 +1258,9 @@ public sealed class OdysseusPlugin : IDalamudPlugin
            || _withdrawer.Busy
            || !_deliveryRunner.IsFinished
            || !_leveRunner.IsFinished
+#if DEBUG
+           || _shopTest.Busy
+#endif
            || _tribeRunner.State is not (Services.Tribes.TribeRunState.Idle or Services.Tribes.TribeRunState.Done
                or Services.Tribes.TribeRunState.Faulted);
 

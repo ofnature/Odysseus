@@ -179,12 +179,8 @@ public class DeliveryRunnerTests
         public bool ShopBusy(uint shopId) => false;
         public void CloseShop() => OpenShopId = 0;
 
-        // Scrip vendors belong to spending, not deliveries — see SpendRunnerTests.
-        public uint FindSpecialShopVendor(uint shopId) => 0;
-        public bool IsSpecialShopOpen => false;
-        public bool OpenSpecialShop(uint vendorDataId, uint shopId) => false;
-        public bool BuyOneFromSpecialShop(uint itemId) => false;
-        public void CloseSpecialShop() { }
+        public int Closes { get; private set; }
+        public void CloseSupply(bool force) { Closes++; SupplyOpen = TradeOpen = false; }
 
         public bool BuyFromShop(uint shopId, uint itemId, int count)
         {
@@ -396,6 +392,107 @@ public class DeliveryRunnerTests
         Assert.Equal(3, _game.Committed);
         Assert.Equal(4000, _currency.Amounts[Purple.ItemId]);
         Assert.Contains("Purple Crafters' Scrip", _runner.StatusLine);
+    }
+
+    /// <summary>The exchange: 500 scrips a book, straight from the purse into the bags.</summary>
+    private sealed class Exchange(FakeStepWorld world, Currency purse) : Odysseus.Services.Leves.IMaterialShop
+    {
+        public const uint Book = 600;
+        public bool Sells { get; set; } = true;
+        public Odysseus.Services.Leves.LeveCurrency Currency => Odysseus.Services.Leves.LeveCurrency.Scrips;
+        public Odysseus.Services.Leves.ShopOffer? Offer(uint itemId) => new(itemId, "Master Carpenter X", 500, Purple.Name, Purple.ItemId);
+        public string? WhyNot(Odysseus.Services.Leves.ShopOffer offer) => null;
+        public int Held(Odysseus.Services.Leves.ShopOffer offer) => purse.Count(Purple.ItemId);
+        public Odysseus.Services.Leves.Counter? Counter(Odysseus.Services.Leves.ShopOffer offer) => new(1003633, "scrip exchange", 478, Zhloe.Position);
+        public bool IsOpen { get; private set; }
+        public bool Turn(Odysseus.Services.Leves.ShopOffer offer, int step) => false;
+        public bool Ask(Odysseus.Services.Leves.ShopOffer offer, int count)
+        {
+            if (!Sells) return false;
+            world.Bag[offer.ItemId] = world.Bag.GetValueOrDefault(offer.ItemId) + count;
+            purse.Amounts[Purple.ItemId] -= 500 * count;
+            return true;
+        }
+        public bool AnswerQuantity(int count) => false;
+        public void Close() => IsOpen = false;
+        public void React() { if (world.Calls.Contains("Interact 1003633")) { IsOpen = true; world.Calls.Clear(); } }
+    }
+
+    /// <summary>The run with automatic spending on; each payout is banked as the game would.</summary>
+    private Exchange RunSpending(bool sells = true, int books = 1, bool start = true)
+    {
+        _world.Spawned.Add(1003633);
+        var exchange = new Exchange(_world, _currency) { Sells = sells };
+        _runner.Spender = new SpendRunner([new Odysseus.Services.Leves.MaterialBuyer(_world, exchange, new StepExecutor(_world), _log.Add)],
+            _world.ItemCount, _log.Add);
+        _runner.PlanSpending = only =>
+        {
+            Assert.Equal([2], only);                 // the crafters' scrip, and no other
+            return _world.ItemCount(Exchange.Book) >= books ? SpendPlan.Nothing("Every book is known.")
+                : new SpendPlan([new SpendLine(new ScripOffer(Exchange.Book, "Master Carpenter X", 2, 500, ScripBook.Recipes), 1)], "1 purchase(s).");
+        };
+        if (!start) return exchange;
+        Assert.True(_runner.Start(Zhloe));
+        for (var i = 0; i < 300 && !_runner.IsFinished; i++)
+        {
+            var before = _game.Committed;
+            _runner.Tick();
+            exchange.React();
+            if (_runner.State == DeliveryRunState.Interact) _game.SupplyOpen = true;   // talked to again
+            if (_game.Committed > before) _currency.Amounts[Purple.ItemId] += 100;
+            _world.UtcNow = _world.UtcNow.AddSeconds(2);
+        }
+        return exchange;
+    }
+
+    [Fact]
+    public void At_the_cap_the_scrips_are_spent_and_the_run_goes_on()
+    {
+        _game.Bag[ItemId] = 6;
+        _currency.Amounts[Purple.ItemId] = 3700;    // room for three at 100 each
+        RunSpending();
+
+        Assert.Equal(DeliveryRunState.Done, _runner.State);
+        Assert.Equal(6, _game.Committed);
+        Assert.Equal(1, _world.ItemCount(Exchange.Book));
+        Assert.Equal(3700 + 600 - 500, _currency.Amounts[Purple.ItemId]);
+        Assert.True(_game.Closes > 0);              // the client's window was closed before leaving
+    }
+
+    [Fact]
+    public void Started_at_the_cap_it_spends_first()
+    {
+        _game.Bag[ItemId] = 6;
+        _currency.Amounts[Purple.ItemId] = 3950;    // full before the first hand-over, and again before the last
+        RunSpending(books: 2);
+        Assert.Equal(2, _world.ItemCount(Exchange.Book));
+        Assert.Equal(DeliveryRunState.Done, _runner.State);
+        Assert.Equal(6, _game.Committed);
+    }
+
+    [Fact]
+    public void With_nothing_left_to_buy_it_stops_at_the_cap_and_says_both()
+    {
+        _game.Bag[ItemId] = 6;
+        _currency.Amounts[Purple.ItemId] = 3950;
+        RunSpending(books: 0, start: false);
+        Assert.False(_runner.Start(Zhloe));
+        Assert.Equal(DeliveryStop.ScripCap, _runner.StoppedBecause);
+        Assert.Contains("50 would be lost", _runner.StatusLine);
+        Assert.Contains("Every book is known.", _runner.StatusLine);
+    }
+
+    [Fact]
+    public void A_purchase_that_fails_ends_the_run_with_the_reason_and_is_not_tried_again()
+    {
+        _game.Bag[ItemId] = 6;
+        _currency.Amounts[Purple.ItemId] = 3700;
+        RunSpending(sells: false);
+        Assert.Equal(DeliveryRunState.Blocked, _runner.State);
+        Assert.Equal(DeliveryStop.ScripCap, _runner.StoppedBecause);
+        Assert.Contains("is not in the scrip exchange's list", _runner.StatusLine);
+        Assert.Equal(3, _game.Committed);
+        Assert.Single(_log, l => l.StartsWith("Spending scrips: 1 ×"));
     }
 
     [Fact]
@@ -712,7 +809,7 @@ public class DeliveryRunnerTests
         Run();
 
         Assert.Equal(DeliveryRunState.Blocked, _runner.State);
-        Assert.Contains("GatherBuddy is not installed", _runner.StatusLine);
+        Assert.Contains("nor GatherBuddy is there", _runner.StatusLine);
         Assert.DoesNotContain("Found at", _runner.StatusLine);
     }
 

@@ -37,6 +37,8 @@ public sealed class LevesWindow : OdysseusWindow
 
     private readonly Dictionary<uint, LevePickResult> _picks = new();
     private readonly Dictionary<uint, GatherLevePickResult> _gatherPicks = new();
+    /// <summary>By class: the better leve passed over, for a class that does not meet its requirements or a material that cannot be had, and why.</summary>
+    private readonly Dictionary<uint, string> _unmet = new();
     private readonly Dictionary<ushort, ChainPlan> _plans = new();
     private DateTime _refreshed;
     private string _status = string.Empty;
@@ -151,28 +153,40 @@ public sealed class LevesWindow : OdysseusWindow
     }
 
     private void Begin(LeveLevelingSettings settings, bool one)
-        => _runner.Start(new LevelingGoal(settings.Jobs.ToList(), settings.TargetLevel, settings.AllowanceReserve, settings.HighQuality, one, settings.KeepGoing));
+        => _runner.Start(new LevelingGoal(settings.Jobs.ToList(), settings.TargetLevel, settings.AllowanceReserve, settings.HighQuality, one, settings.KeepGoing,
+            settings.BuyGear, settings.GilToKeep, settings.SellOldTools, settings.Spend));
 
     private void Recalculate(LeveLevelingSettings settings, int allowances)
     {
         _refreshed = DateTime.UtcNow;
         _picks.Clear();
         _gatherPicks.Clear();
+        _unmet.Clear();
         _plans.Clear();
         var spendable = Math.Max(0, allowances - settings.AllowanceReserve);
         foreach (var job in _catalog.Jobs)
         {
             var level = _state.JobLevel(job.ClassJobId);
             if (level <= 0) continue;
-            _picks[job.ClassJobId] = LevePicker.Pick(
-                new LevePickRequest(job.ClassJobId, job.CraftType, level, _state.ExpToNextLevel(job.ClassJobId), spendable, settings.HighQuality,
-                    ForGil: level >= settings.TargetLevel),
-                _catalog.Leves, _state.IsUnlocked, _recipes);
+            var passedOver = new HashSet<ushort>();
+            while (true)
+            {
+                var result = _picks[job.ClassJobId] = LevePicker.Pick(
+                    new LevePickRequest(job.ClassJobId, job.CraftType, level, _state.ExpToNextLevel(job.ClassJobId), spendable, settings.HighQuality,
+                        ForGil: level >= settings.TargetLevel),
+                    _catalog.Leves.Where(l => !passedOver.Contains(l.LeveId)), _state.IsUnlocked, _recipes);
+                if (result.Pick is not { } pick || _runner.Unmet(pick.Leve, settings.Spend) is not { } unmet) break;
+                passedOver.Add(pick.Leve.LeveId);
+                _unmet.TryAdd(job.ClassJobId, $"{pick.Leve.Name} (Lv {pick.Leve.Level}): {unmet}.");
+            }
         }
         foreach (var job in _catalog.GatherJobs)
         {
             var level = _state.JobLevel(job.ClassJobId);
-            if (level > 0)
+            if (level <= 0) continue;
+            if (job.ClassJobId == LeveCatalog.Fisher)
+                _picks[job.ClassJobId] = LevePicker.PickFish(level, spendable, level >= settings.TargetLevel, _catalog.Leves, _state.IsUnlocked, _runner.WhyNotFish);
+            else
                 _gatherPicks[job.ClassJobId] = LevePicker.PickGather(job.ClassJobId, level, _catalog.GatherLeves, _state.IsUnlocked);
         }
         foreach (var levemete in _catalog.Levemetes)
@@ -220,6 +234,58 @@ public sealed class LevesWindow : OdysseusWindow
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip("Classes still under the target are levelled first. Then the ticked classes at it go on doing\n" +
                              "leves, the best paid in gil for each allowance, until the allowances run out.");
+        ImGui.AlignTextToFramePadding();
+        ImGui.TextColored(OdysseusTheme.TextSecondary, "Buy materials with");
+        DrawSpend(character, settings, LeveCurrency.Seals, "Company seals",
+            "From your Grand Company's quartermaster: Pudding Flesh, Minium, Aqueous Whetstone.");
+        DrawSpend(character, settings, LeveCurrency.Scrips, "Scrips",
+            "From the scrip exchange: Bouillon Cube, Solstice Garlic and most aethersands.");
+        DrawSpend(character, settings, LeveCurrency.Gemstones, "Bicolor gemstones",
+            "From the gemstone trader of a zone, Shadowbringers and later: skins, vines and other monster drops.\n" +
+            "Only for a drop Orion cannot hunt now. One it can hunt is hunted.");
+        var buyGear = settings.BuyGear;
+        if (ImGui.Checkbox("Buy better gear##leves", ref buyGear))
+        {
+            settings.BuyGear = buyGear;
+            Store(character, settings);
+        }
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("For the crafter or gatherer whose leve is next. Before the leve is taken or crafted for, better gear is\n" +
+                             "bought from gil vendors: tools as soon as a better one can be used, other pieces once they are 5 levels\n" +
+                             "behind. Charon puts it on and saves the gearset, so Charon is needed. Takes effect at the next Start.");
+        if (!buyGear) return;
+        ImGui.SameLine(0f, 16f);
+        var keep = settings.GilToKeep;
+        ImGui.SetNextItemWidth(120f);
+        if (ImGui.InputInt("Gil to keep##leves", ref keep, 1000, 10000))
+        {
+            settings.GilToKeep = Math.Max(0, keep);
+            Store(character, settings);
+        }
+        var sellOld = settings.SellOldTools;
+        if (ImGui.Checkbox("Sell the replaced tools##leves", ref sellOld))
+        {
+            settings.SellOldTools = sellOld;
+            Store(character, settings);
+        }
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Main-hand and off-hand tools of that class in the Armoury Chest that are worse than the ones worn\n" +
+                             "are taken out and sold to a vendor. Only tools a gil vendor sells. Never one in a saved gearset, a\n" +
+                             "high-quality one or one with materia. Takes effect at the next Start.");
+    }
+
+    private void DrawSpend(ulong character, LeveLevelingSettings settings, LeveCurrency currency, string label, string from)
+    {
+        ImGui.SameLine(0f, 16f);
+        var on = settings.Spend.HasFlag(currency);
+        if (ImGui.Checkbox($"{label}##levespend", ref on))
+        {
+            settings.Spend = on ? settings.Spend | currency : settings.Spend & ~currency;
+            Store(character, settings);
+        }
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip(from + "\nOnly what a leve needs and cannot be had another way. Unticked, a leve that needs one is skipped,\n" +
+                             "and chat and the class's line below say why. Takes effect at the next Start.");
     }
 
     private void DrawJobs(ulong character, LeveLevelingSettings settings)
@@ -263,7 +329,13 @@ public sealed class LevesWindow : OdysseusWindow
             else if (level >= settings.TargetLevel && !settings.KeepGoing)
                 ImGui.TextColored(OdysseusTheme.StatusGreen, "at the target level");
             else if (_picks.TryGetValue(job.ClassJobId, out var result))
-                DrawPick(result, forGil: level >= settings.TargetLevel);
+            {
+                var unmet = _unmet.GetValueOrDefault(job.ClassJobId);
+                if (result.Pick is not null || unmet is null)
+                    DrawPick(result, forGil: level >= settings.TargetLevel);
+                if (unmet is not null)
+                    OdysseusTheme.TextWrappedColored(OdysseusTheme.StatusRed, unmet);
+            }
             else if (_gatherPicks.TryGetValue(job.ClassJobId, out var gathering))
                 DrawGatherPick(gathering);
         }
@@ -301,7 +373,7 @@ public sealed class LevesWindow : OdysseusWindow
         ImGui.SameLine();
         ImGui.TextColored(OdysseusTheme.TextDisabled, forGil ? $"{pick.GilPerAllowance:N0} gil / allowance" : $"{pick.ExpPerAllowance:N0} exp / allowance");
         OdysseusTheme.TextWrappedColored(OdysseusTheme.TextSecondary,
-            $"{leve.Levemete!.Name} → {leve.Client.Name} · make {items}" +
+            $"{leve.Levemete!.Name} → {leve.Client.Name} · {(leve.Fished ? "catch" : "make")} {items}" +
             (leve.HandIns > 1 ? $" · {leve.HandIns} hand-ins a run" : string.Empty) +
             (leve.AllowanceCost > 1 ? $" · {leve.AllowanceCost} allowances a run" : string.Empty));
         if (result.LockedBetter is { } better)

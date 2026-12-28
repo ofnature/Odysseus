@@ -29,6 +29,14 @@ public static class Lifts
         new("Limsa Lominsa", 129, 1003611, new Vector3(9.8f, 21.0f, 15.1f), null),              // Grehfarr
     ];
 
+    public static bool IsAttendant(uint dataId)
+    {
+        foreach (var stop in All)
+            if (stop.AttendantId == dataId)
+                return true;
+        return false;
+    }
+
     /// <summary>Levels apart count for more than distance across: a lift stop is found by its floor first.</summary>
     private static float Reach(Vector3 from, Vector3 to) =>
         Vector2.Distance(new Vector2(from.X, from.Z), new Vector2(to.X, to.Z)) + 5f * MathF.Abs(from.Y - to.Y);

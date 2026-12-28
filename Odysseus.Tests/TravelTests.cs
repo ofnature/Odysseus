@@ -941,6 +941,47 @@ public class StallJumpTests
     }
 
     /// <summary>
+    /// Teleported into the city for the step, then walked 194 yalms from the Aetheryte Plaza to
+    /// Eustace with the Adventurers' Guild shard beside them (newtoon2, 2026-12-26).
+    /// </summary>
+    [Fact]
+    public void After_teleporting_into_a_city_it_hops_the_rest_of_the_way()
+    {
+        var w = new FakeStepWorld { TerritoryId = 147, ArriveOnMove = true, CanMountHere = false };
+        w.AttunedByTerritory[130] = 9;
+        w.AetheryteTerritories[9] = 130;
+        w.AethernetAccess[130] = new Vector3(-144, -1, -169);
+        w.CityHopTo = "Adventurers' Guild";
+        var ex = new StepExecutor(w);
+        ex.Begin(new QuestStep { Kind = StepKind.WalkTo, KindName = "WalkTo", TerritoryId = 130, Position = new Vector3(42, 8, -107.6f) });
+        for (var i = 0; i < 40; i++) { ex.Tick(); w.Advance(0.5); }
+        var teleport = w.Calls.FindIndex(c => c == "Teleport 9");
+        var hop = w.Calls.FindIndex(c => c.StartsWith("Aethernet Adventurers' Guild"));
+        Assert.True(teleport >= 0 && hop > teleport, string.Join(" | ", w.Calls));
+    }
+
+    /// <summary>
+    /// Ul'dah's Steps of Nald as its map draws it. The plaza is a stop like any other: left out, the
+    /// nearest shard to someone standing at it was the one they were going to, and nothing was hopped.
+    /// </summary>
+    [Fact]
+    public void A_city_hop_counts_the_city_aetheryte_as_a_place_to_hop_from()
+    {
+        var stops = new (uint Id, string Name, Vector2 At)[]
+        {
+            (9, "Ul'dah Aetheryte Plaza", new(-144, -168)),
+            (33, "Adventurers' Guild", new(63, -117)),
+            (34, "Thaumaturges' Guild", new(-154, 72)),
+        };
+        var plaza = new Vector3(-144.7f, -3.3f, -161.1f);
+        var eustace = new Vector3(42, 8, -107.6f);
+        Assert.Equal("Adventurers' Guild", CityHops.Pick(stops, plaza, eustace, _ => true));
+        Assert.Equal("Ul'dah Aetheryte Plaza", CityHops.Pick(stops, eustace, plaza, _ => true));
+        Assert.Null(CityHops.Pick(stops, plaza, eustace, id => id != 33));          // not attuned: a refused hop
+        Assert.Null(CityHops.Pick(stops, plaza, new Vector3(-90, 4, -150), _ => true)); // a short walk
+    }
+
+    /// <summary>
     /// Ul'dah's top level: the NPC 80 yalms up, 120 across, the Airship Landing shard named in the
     /// path. Close as the crow flies, but the hop is the way up — not the lift.
     /// </summary>
@@ -987,6 +1028,84 @@ public class StallJumpTests
         Assert.DoesNotContain(w.Calls, c => c.Contains("Jump"));
     }
 }
+/// <summary>newtoon2's walk from Eustace to Roarich, 2026-12-26, with the pathing service restarting under it.</summary>
+public class PathingOutageTests
+{
+    private static readonly Vector3 Eustace = new(40.5f, 8.2f, -106.7f), Roarich = new(-34, 9, -84);
+
+    private static FakeStepWorld Uldah() => new() { TerritoryId = 130, CanMountHere = false, PlayerPosition = Eustace, PathWaypointCount = 0 };
+
+    private static QuestStep ToRoarich() => new()
+        { Kind = StepKind.Interact, KindName = "Interact", DataId = 1001501, TerritoryId = 130, Position = Roarich };
+
+    [Fact]
+    public void No_path_while_the_pathing_service_is_down_is_waited_out_not_believed()
+    {
+        var w = Uldah();
+        w.PathingAnswers = false;
+        var ex = new StepExecutor(w);
+        ex.Begin(ToRoarich());
+        for (var i = 0; i < 30; i++) { ex.Tick(); w.Advance(0.5); }
+        Assert.DoesNotContain(w.Calls, c => c.StartsWith("Move"));
+        Assert.False(ex.Status == StepStatus.Failed, ex.FailReason);
+
+        w.PathingAnswers = true;
+        for (var i = 0; i < 4; i++) { ex.Tick(); w.Advance(0.5); }
+        Assert.Contains(w.Calls, c => c.StartsWith("Move -34,9,-84"));
+    }
+
+    [Fact]
+    public void A_service_that_never_comes_back_still_ends_the_step()
+    {
+        var w = Uldah();
+        w.PathingAnswers = false;
+        var ex = new StepExecutor(w);
+        ex.Begin(ToRoarich());
+        for (var i = 0; i < 600 && ex.Status != StepStatus.Failed; i++) { ex.Tick(); w.Advance(0.5); }
+        Assert.Equal(StepStatus.Failed, ex.Status);
+    }
+
+    /// <summary>The attendant at the top of the lift, 72 yalms overhead, was taken for a gate in a wall.</summary>
+    [Fact]
+    public void A_lift_attendant_is_not_a_gate_to_a_mark_on_this_level()
+    {
+        var w = Uldah();
+        w.Gates.Add(new Doorways.Door(130, 130, 1004339, new Vector3(-26, 81.8f, -32)));
+        var ex = new StepExecutor(w);
+        ex.Begin(ToRoarich());
+        for (var i = 0; i < 200; i++) { ex.Tick(); w.Advance(0.5); }
+        Assert.DoesNotContain(w.Calls, c => c.Contains("taking the gate"));
+    }
+}
+
+/// <summary>
+/// Ariadne's own gate answers this query with a task. Asked for a bare point, Dalamud turned the task
+/// into one through JSON: (0,0,0), every time - and the character was walked toward the middle of the map.
+/// </summary>
+public class AriadneNearestPointTests
+{
+    public class Interface : System.Reflection.DispatchProxy
+    {
+        protected override object? Invoke(System.Reflection.MethodInfo? method, object?[]? args)
+            => typeof(System.Reflection.DispatchProxy).GetMethod(nameof(Create), 2, Type.EmptyTypes)!
+                .MakeGenericMethod(method!.ReturnType, typeof(Subscriber)).Invoke(null, null);
+    }
+
+    public class Subscriber : System.Reflection.DispatchProxy
+    {
+        protected override object? Invoke(System.Reflection.MethodInfo? method, object?[]? args)
+            => method!.ReturnType == typeof(Task<Vector3?>) ? Task.FromResult<Vector3?>(new Vector3(-34, 9, -84)) : Vector3.Zero;
+    }
+
+    [Fact]
+    public void The_nearest_point_is_the_one_Ariadne_gave_not_the_middle_of_the_map()
+    {
+        var pi = System.Reflection.DispatchProxy.Create<Dalamud.Plugin.IDalamudPluginInterface, Interface>();
+        var nav = new Odysseus.Services.Ipc.VnavIpc(pi) { Provider = Odysseus.Services.Ipc.VnavIpc.AriadneProvider };
+        Assert.Equal(new Vector3(-34, 9, -84), nav.NearestReachablePoint(new Vector3(-33, 9, -84)));
+    }
+}
+
 public class StepDismountTests
 {
     [Fact]

@@ -129,7 +129,7 @@ public sealed class ConfigWindow : OdysseusWindow
         ImGui.TextColored(OdysseusTheme.TextSecondary, $"Odysseus v{OdysseusPlugin.PluginVersion}");
 
         ImGui.SameLine(0f, 20f);
-        OdysseusTheme.DependencyChip("vnavmesh", _presence.Vnavmesh);
+        OdysseusTheme.DependencyChip(_presence.PathingProvider, _presence.Pathing);
         ImGui.SameLine(0f, 12f);
         OdysseusTheme.DependencyChip("Lifestream", _presence.Lifestream);
         ImGui.SameLine(0f, 12f);
@@ -137,7 +137,7 @@ public sealed class ConfigWindow : OdysseusWindow
         ImGui.SameLine(0f, 12f);
         OdysseusTheme.DependencyChip("Daedalus", _presence.Daedalus, required: false);
         ImGui.SameLine(0f, 12f);
-        OdysseusTheme.DependencyChip("BossMod", _presence.BossMod, required: false);
+        OdysseusTheme.DependencyChip(_presence.DutyAiProvider, _presence.BossMod, required: false);
         ImGui.SameLine(0f, 12f);
         OdysseusTheme.DependencyChip("Theseus", _presence.Theseus, required: false);
     }

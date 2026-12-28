@@ -65,8 +65,8 @@ public sealed class AetheryteCatalog
         return null;
     }
 
-    /// <summary>Territory → its shards as the map draws them: name and world X/Z (a map has no heights).</summary>
-    private readonly Dictionary<uint, List<(uint Id, string Name, System.Numerics.Vector2 At)>> _mappedShards = new();
+    /// <summary>Territory → its aethernet stops, the city aetheryte with them, as the map draws them: name and world X/Z (a map has no heights).</summary>
+    private readonly Dictionary<uint, List<(uint Id, string Name, System.Numerics.Vector2 At)>> _mappedStops = new();
     /// <summary>Every aethernet stop by name — shards and city aetherytes alike.</summary>
     private readonly Dictionary<string, Shard> _stopsByName = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>Aethernet group → the city aetheryte you can actually teleport to.</summary>
@@ -176,6 +176,9 @@ public sealed class AetheryteCatalog
                     _attunables[territory] = list = [];
                 if (!list.Any(a => a.Id == marker.DataKey.RowId))
                     list.Add(new Attunable(marker.DataKey.RowId, aetheryte.Name, territory, at, IsShard: false));
+                // A city's own aetheryte is a stop on its aethernet too, and where a teleport lands.
+                if (_stopsByName.Values.FirstOrDefault(s => s.Id == marker.DataKey.RowId) is { } plaza)
+                    AddMappedStop(territory, plaza, at);
             }
         }
 
@@ -186,10 +189,7 @@ public sealed class AetheryteCatalog
                 if (marker.DataType != 4) continue;   // 4: an aetheryte or shard, keyed by its PlaceName
                 if (byTerritory.FirstOrDefault(s => s.PlaceNameId == marker.DataKey.RowId) is not { } shard) continue;
                 var at = WorldOf(map, marker);
-                if (!_mappedShards.TryGetValue(byTerritory.Key, out var list))
-                    _mappedShards[byTerritory.Key] = list = [];
-                if (!list.Any(m => m.Id == shard.Id))
-                    list.Add((shard.Id, shard.Name, at));
+                AddMappedStop(byTerritory.Key, shard, at);
                 if (!_attunables.TryGetValue(byTerritory.Key, out var attunables))
                     _attunables[byTerritory.Key] = attunables = [];
                 if (!attunables.Any(a => a.Id == shard.Id))
@@ -198,19 +198,27 @@ public sealed class AetheryteCatalog
         }
     }
 
-    /// <summary>The nearest shard in a zone as the map places it (X/Z only), or null when the map shows none.</summary>
+    private void AddMappedStop(uint territory, Shard stop, System.Numerics.Vector2 at)
+    {
+        if (!_mappedStops.TryGetValue(territory, out var list))
+            _mappedStops[territory] = list = [];
+        if (!list.Any(m => m.Id == stop.Id))
+            list.Add((stop.Id, stop.Name, at));
+    }
+
+    /// <summary>The nearest aethernet stop in a zone as the map places it (X/Z only), or null when the map shows none.</summary>
     public (string Name, System.Numerics.Vector2 At)? MappedShardNear(uint territoryId, System.Numerics.Vector3 near)
     {
-        if (!_mappedShards.TryGetValue(territoryId, out var list) || list.Count == 0)
+        if (!_mappedStops.TryGetValue(territoryId, out var list) || list.Count == 0)
             return null;
         var from = new System.Numerics.Vector2(near.X, near.Z);
         var best = list.MinBy(s => System.Numerics.Vector2.Distance(s.At, from));
         return (best.Name, best.At);
     }
 
-    /// <summary>Every shard the zone's map shows, with its aetheryte row — for a hop across a city.</summary>
-    public IReadOnlyList<(uint Id, string Name, System.Numerics.Vector2 At)> MappedShardsIn(uint territoryId)
-        => _mappedShards.TryGetValue(territoryId, out var list) ? list : [];
+    /// <summary>Every aethernet stop the zone's map shows, with its aetheryte row — for a hop across a city.</summary>
+    public IReadOnlyList<(uint Id, string Name, System.Numerics.Vector2 At)> MappedStopsIn(uint territoryId)
+        => _mappedStops.TryGetValue(territoryId, out var list) ? list : [];
 
     private static System.Numerics.Vector3? LevelPosition(Aetheryte a)
     {
@@ -311,24 +319,25 @@ public sealed class AetheryteCatalog
         return found.ConvertAll(f => f.Id);
     }
 
-    /// <summary>The aethernet destination in a zone, nearest to a point when one is given.</summary>
-    public Shard? ShardIn(uint territoryId, System.Numerics.Vector3? near = null)
+    /// <summary>
+    /// The aethernet destinations in a zone, nearest to a point first when one is given. Measured on
+    /// the map: no city shard has a position in the Aetheryte sheet, so every trip into Ul'dah's Steps
+    /// of Thal landed at the first one listed, the Gladiators' Guild, wherever it was going.
+    /// </summary>
+    public IReadOnlyList<Shard> ShardsIn(uint territoryId, System.Numerics.Vector3? near = null)
     {
-        Shard? best = null;
-        var bestDistance = float.MaxValue;
-        foreach (var shard in _shards)
+        var mapped = MappedStopsIn(territoryId);
+        float Distance(Shard shard)
         {
-            if (shard.TerritoryId != territoryId) continue;
-            var distance = near is { } point && shard.Position is { } p
-                ? System.Numerics.Vector3.Distance(p, point)
+            if (near is not { } point) return float.MaxValue;
+            var from = new System.Numerics.Vector2(point.X, point.Z);
+            foreach (var stop in mapped)
+                if (stop.Id == shard.Id) return System.Numerics.Vector2.Distance(stop.At, from);
+            return shard.Position is { } p
+                ? System.Numerics.Vector2.Distance(new System.Numerics.Vector2(p.X, p.Z), from)
                 : float.MaxValue;
-            if (best is null || distance < bestDistance)
-            {
-                best = shard;
-                bestDistance = distance;
-            }
         }
-        return best;
+        return _shards.Where(s => s.TerritoryId == territoryId).OrderBy(Distance).ToList();
     }
 
     /// <summary>The city aetheryte an aethernet group hangs off, or null when it has none.</summary>

@@ -44,6 +44,9 @@ public interface ILeveWorld
 
     /// <summary>What the levemete's menu calls its gathering leves, in the client's language.</summary>
     IReadOnlyList<string> FieldcraftMenuTexts { get; }
+
+    /// <summary>What the levemete's menu calls collecting a finished leve's reward, in the client's language.</summary>
+    IReadOnlyList<string> RewardMenuTexts { get; }
 }
 
 /// <summary>
@@ -203,6 +206,10 @@ public sealed unsafe class LeveWorld : ILeveWorld
     public IReadOnlyList<string> TradecraftMenuTexts => _menuTexts ??= MenuTexts(3, 16);
 
     public IReadOnlyList<string> FieldcraftMenuTexts => _fieldMenuTexts ??= MenuTexts(2, 15);
+
+    public IReadOnlyList<string> RewardMenuTexts => _rewardMenuTexts ??= MenuTexts(13);
+
+    private IReadOnlyList<string>? _rewardMenuTexts;
 
     private IReadOnlyList<string> MenuTexts(params uint[] rows)
     {

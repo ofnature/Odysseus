@@ -55,8 +55,9 @@ public sealed record GatherLeveInfo(ushort LeveId, string Name, uint ClassJobId,
 }
 
 /// <summary>
-/// One crafting leve.
+/// One crafting leve, or a Fisher's: that one too is items handed to a client.
 /// </summary>
+/// <param name="CraftType">As <see cref="LeveJob.CraftType"/>; -1 for a Fisher's.</param>
 /// <param name="HandIns">How many times the items are handed over for the one allowance spent (the sheet's Repeats + 1).</param>
 /// <param name="Items">What one hand-in takes.</param>
 /// <param name="Levemete">Who gives it out; null when that could not be worked out, and the leve cannot be run.</param>
@@ -76,6 +77,9 @@ public sealed record CraftLeveInfo(ushort LeveId, string Name, uint ClassJobId, 
 
     /// <summary>Items to make for one whole run of the leve, every hand-in counted.</summary>
     public int CraftsPerRun => Items.Sum(i => i.Count) * HandIns;
+
+    /// <summary>A Fisher's leve: handed in like the crafters', its items caught.</summary>
+    public bool Fished => ClassJobId == LeveCatalog.Fisher;
 }
 
 /// <summary>
@@ -85,8 +89,8 @@ public sealed record CraftLeveInfo(ushort LeveId, string Name, uint ClassJobId, 
 /// What the sheets say, measured with <c>Tools/PathAudit --leves</c> on 2026-12-14:
 /// </para>
 /// <list type="bullet">
-/// <item>1,240 <c>CraftLeve</c> rows: 140 for each of the eight crafters and 120 for Fisher, which
-/// is left out here. <c>Leve.DataId</c> names the <c>CraftLeve</c> row for all of them.</item>
+/// <item>1,240 <c>CraftLeve</c> rows: 140 for each of the eight crafters and 120 for Fisher.
+/// <c>Leve.DataId</c> names the <c>CraftLeve</c> row for all of them.</item>
 /// <item><b><c>Leve.LevelLevemete</c> is the client, not the levemete</b>, on a crafting leve: it
 /// places the NPC the items are handed to (Maisenta, Bango Zango, Fionnuala…). No NPC's data
 /// carries a <c>CraftLeve</c> row.</item>
@@ -117,8 +121,8 @@ public sealed class LeveCatalog
 
     private static readonly Contents Nothing = new([], [], [], [], []);
 
-    /// <summary>Miner and Botanist, the classes with gathering leves.</summary>
-    public const uint Miner = 16, Botanist = 17;
+    /// <summary>Miner and Botanist, the classes with gathering leves; and Fisher, whose leves are among the crafting ones.</summary>
+    public const uint Miner = 16, Botanist = 17, Fisher = 18;
 
     private volatile Contents _contents = Nothing;
     private volatile bool _loaded;
@@ -210,7 +214,7 @@ public sealed class LeveCatalog
     /// <summary>Why the catalogue is empty although loaded, or empty.</summary>
     public string Failure { get; private set; } = string.Empty;
 
-    /// <summary>Every crafting leve, its <see cref="CraftLeveInfo.Levemete"/> the one it is known or guessed to come from — null when every guess is ruled out.</summary>
+    /// <summary>Every crafting and Fisher leve, its <see cref="CraftLeveInfo.Levemete"/> the one it is known or guessed to come from — null when every guess is ruled out.</summary>
     public IReadOnlyList<CraftLeveInfo> Leves
     {
         get
@@ -239,7 +243,7 @@ public sealed class LeveCatalog
     /// <summary>Every Miner and Botanist leve with a levemete and something to gather.</summary>
     public IReadOnlyList<GatherLeveInfo> GatherLeves => _contents.GatherLeves;
 
-    /// <summary>Miner, then Botanist.</summary>
+    /// <summary>Miner, Botanist, Fisher.</summary>
     public IReadOnlyList<LeveJob> GatherJobs => _contents.GatherJobs;
 
     public IEnumerable<CraftLeveInfo> ForJob(uint classJobId) => Leves.Where(l => l.ClassJobId == classJobId);
@@ -267,11 +271,11 @@ public sealed class LeveCatalog
         var gatherJobs = new Dictionary<string, LeveJob>(StringComparer.Ordinal);
         foreach (var job in data.GetExcelSheet<ClassJob>())
         {
-            if (job.RowId is Miner or Botanist && job.Abbreviation.ExtractText() is { Length: > 0 } gatherer)
+            if (job.RowId is Miner or Botanist or Fisher && job.Abbreviation.ExtractText() is { Length: > 0 } gatherer)
             {
                 var gathererName = job.Name.ExtractText();
                 gatherJobs[gatherer] = new LeveJob(job.RowId, gatherer,
-                    gathererName.Length == 0 ? gatherer : char.ToUpperInvariant(gathererName[0]) + gathererName[1..], 0);
+                    gathererName.Length == 0 ? gatherer : char.ToUpperInvariant(gathererName[0]) + gathererName[1..], -1);
                 continue;
             }
             // The index alone does not tell: the gatherers count from 0 too.
@@ -375,8 +379,9 @@ public sealed class LeveCatalog
             if (craft.Leve.ValueNullable is not { } leve) continue;
             var name = leve.Name.ExtractText();
             if (name.Length == 0) continue;
-            // Fisher leves share the sheet and are not crafted; anything not one crafter's is skipped.
-            if (!jobs.TryGetValue(leve.ClassJobCategory.ValueNullable?.Name.ExtractText() ?? string.Empty, out var job)) continue;
+            // Fisher leves share the sheet; anything not one crafter's or a Fisher's is skipped.
+            var category = leve.ClassJobCategory.ValueNullable?.Name.ExtractText() ?? string.Empty;
+            if (!jobs.TryGetValue(category, out var job) && !gatherJobs.TryGetValue(category, out job)) continue;
             if (leve.LevelLevemete.ValueNullable is not { } clientAt || clientAt.Object.RowId == 0) continue;
 
             var items = new List<LeveItem>();

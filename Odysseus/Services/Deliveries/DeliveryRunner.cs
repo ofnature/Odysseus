@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 using Odysseus.Services.Paths;
@@ -59,6 +60,8 @@ public enum DeliveryRunState
     Interact,
     /// <summary>Handing items over.</summary>
     TurnIn,
+    /// <summary>Spending scrips, so the next turn-in fits under the cap.</summary>
+    Spend,
     /// <summary>Stopped deliberately — the reason is in <see cref="DeliveryRunner.StatusLine"/>.</summary>
     Blocked,
     Done,
@@ -73,7 +76,8 @@ public enum DeliveryRunState
 /// The scrip cap is a hard stop, not a warning. Before every single turn-in
 /// <see cref="ScripLedger.MayTurnIn"/> is asked, and a refusal ends the run in
 /// <see cref="DeliveryRunState.Blocked"/> with the reason — a turn-in that spills over the cap
-/// cannot be taken back, so it is never worth guessing.
+/// cannot be taken back, so it is never worth guessing. With automatic spending on, the scrips that are full
+/// are spent first, and the run goes on from there.
 /// </para>
 ///
 /// <para>
@@ -142,6 +146,12 @@ public sealed class DeliveryRunner
     private bool _gatherStarted;
     private RecipeOption? _recipe;
     private DeliveryRoute _route = DeliveryRoute.Craft;
+    private SpendPlan? _plan;
+    private bool _spending;
+
+    /// <summary>What automatic spending would buy with these scrips, by reward-currency index; null when it is off.</summary>
+    public Func<IReadOnlyCollection<int>, SpendPlan?>? PlanSpending { get; set; }
+    public SpendRunner? Spender { get; set; }
 
     public DeliveryRunner(IStepWorld world, IDeliveryWorld game, IDeliveryState state, IDeliveryRequests requests,
         ScripLedger scrips, ICrafter crafter, IRecipeLookup recipes, IIngredientSource ingredients,
@@ -205,9 +215,12 @@ public sealed class DeliveryRunner
                   "every client. It resets with the weekly reset (Tuesday 08:00 UTC)."
                 : $"{client.Name} has taken all {client.DeliveriesPerWeek} of its own deliveries this week.");
 
+        if (Spender is { IsFinished: false })
+            return Refuse(DeliveryStop.Setup, "Scrips are being spent. Start it again once that is done.");
+
         var (allowed, reason) = _scrips.MayTurnIn(client, route);
-        if (!allowed)
-            return Refuse(DeliveryStop.ScripCap, reason!);
+        if (!allowed && PlanFor(client, route) is not { IsEmpty: false })
+            return Refuse(DeliveryStop.ScripCap, With(reason!, PlanFor(client, route)));
 
         var request = _requests.For(client, _state.Rank(client)).FirstOrDefault(r => r.Route == route);
         if (request is null)
@@ -236,20 +249,77 @@ public sealed class DeliveryRunner
         _gatherStarted = false;
         _recipe = null;
         StoppedBecause = DeliveryStop.None;
-        // Travel first on the craft route, because the merchant that stocks the ingredients stands
-        // beside the client. On the others there is nothing to buy there, so going to the client
-        // before the item exists is a wasted trip to be sent straight back from — get the item
-        // first, then go and hand it over.
-        Enter(_route == DeliveryRoute.Craft || Shortfall() <= 0
-            ? DeliveryRunState.Travel
-            : DeliveryRunState.Gather);
+        if (allowed) Enter(FirstState());
+        else BeginSpending();
         _log($"{client.Name}: {_target} deliver{(_target == 1 ? "y" : "ies")} of {request.ItemName} " +
              $"(collectability {request.CollectabilityHigh}){(limit > 0 ? " — test run" : "")}.");
         return true;
     }
 
+    /// <summary>
+    /// Travel first on the craft route, because the merchant that stocks the ingredients stands
+    /// beside the client. On the others there is nothing to buy there, so going to the client
+    /// before the item exists is a wasted trip to be sent straight back from — get the item
+    /// first, then go and hand it over.
+    /// </summary>
+    private DeliveryRunState FirstState()
+        => _route == DeliveryRoute.Craft || Shortfall() <= 0 ? DeliveryRunState.Travel : DeliveryRunState.Gather;
+
+    /// <summary>The reason for stopping at the cap, and why automatic spending did not help, when it is on.</summary>
+    private static string With(string reason, SpendPlan? plan) => plan is null ? reason : $"{reason} {plan.Summary}";
+
+    private SpendPlan? PlanFor(DeliveryClient client, DeliveryRoute route)
+        => Spender is null ? null : PlanSpending?.Invoke(_scrips.Overflowing(client, route).Select(s => s.Scrip.RewardCurrency).ToList());
+
+    /// <summary>Off to spend what is full. False when it is not to, or there is nothing to buy.</summary>
+    private bool BeginSpending()
+    {
+        _plan = PlanFor(_client!, _route);
+        if (_plan is not { IsEmpty: false }) return false;
+        _spending = false;
+        Enter(DeliveryRunState.Spend);
+        return true;
+    }
+
+    private void TickSpend()
+    {
+        var client = _client!;
+        if (!_spending)
+        {
+            if (!_game.IsSupplyOpen(client) && !_world.IsOccupied)
+            {
+                _spending = Spender!.Start(_plan!);
+                if (!_spending) Block(DeliveryStop.ScripCap, _scrips.MayTurnIn(client, _route).Reason + " " + Spender.StatusLine);
+                return;
+            }
+            StatusLine = $"{client.Name}: leaving, to spend scrips";
+            var waited = _world.UtcNow - _phaseStart;
+            if (waited > InteractStall) { Fault($"{client.Name}: the delivery window did not close, so the scrips could not be spent."); return; }
+            if (_world.UtcNow - _lastAction < MenuGap) return;
+            _lastAction = _world.UtcNow;
+            if (_world.IsAddonVisible("SelectString")) _world.SelectStringIndex(Math.Max(0, _world.SelectStringEntries().Count - 1));
+            else _game.CloseSupply(force: waited > TimeSpan.FromSeconds(5));
+            return;
+        }
+
+        Spender!.Tick();
+        StatusLine = $"{client.Name}: spending scrips first — {Spender.StatusLine}";
+        if (!Spender.IsFinished) return;
+        _spending = false;
+        if (_scrips.MayTurnIn(client, _route) is (false, var reason))
+        {
+            // A purchase that failed is not tried again; one that made too little room may have more to buy.
+            if (Spender.State != SpendRunState.Done || !BeginSpending())
+                Block(DeliveryStop.ScripCap, With($"{reason} {Spender.StatusLine}", Spender.State == SpendRunState.Done ? _plan : null));
+            return;
+        }
+        Enter(FirstState());
+    }
+
     public void Stop()
     {
+        if (_spending) Spender?.Stop();
+        _spending = false;
         _travel.Cancel();
         if (_crafter.IsCrafting) _crafter.StopCrafting();
         if (_gatherStarted) _gatherer.Stop();
@@ -281,6 +351,7 @@ public sealed class DeliveryRunner
                 case DeliveryRunState.Gather: TickGather(); break;
                 case DeliveryRunState.Interact: TickInteract(); break;
                 case DeliveryRunState.TurnIn: TickTurnIn(); break;
+                case DeliveryRunState.Spend: TickSpend(); break;
             }
         }
         catch (Exception ex)
@@ -481,7 +552,7 @@ public sealed class DeliveryRunner
         {
             BlockNeedingItems(short_, _route == DeliveryRoute.Fish
                 ? _own is { Enabled: true } fisher ? $"Demeter cannot fish it: {fisher.WhyNot(request.ItemId)}" : "fishing needs Demeter"
-                : "GatherBuddy is not installed");
+                : _own is { Enabled: true } gatherer ? $"Demeter cannot gather it: {gatherer.WhyNot(request.ItemId)}" : "neither Demeter nor GatherBuddy is there to gather it");
             return;
         }
 
@@ -651,7 +722,7 @@ public sealed class DeliveryRunner
         var (allowed, reason) = _scrips.MayTurnIn(client, _route);
         if (!allowed)
         {
-            Block(DeliveryStop.ScripCap, reason!);
+            if (!BeginSpending()) Block(DeliveryStop.ScripCap, With(reason!, _plan));
             return;
         }
         if (_game.ItemCount(request.ItemId) <= 0)
