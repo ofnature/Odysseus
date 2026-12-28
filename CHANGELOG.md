@@ -1,6 +1,52 @@
 # Changelog
 
 <!-- LATEST-START -->
+## v0.2.42 — 2026-12-28
+
+### Leves
+- A Miner's or Botanist's leve that the levemete is not showing no longer stops the run. A levemete shows only some of its gathering leves at a time, so Odysseus now takes the best one on the list for the class
+- At the same level, a gathering leve that only counts items is taken first, then one that only counts places. One that wants its items from a set number of places comes last: the places can run out before there are enough, which loses the leve. When that happens the run now says so
+- A leve that wants both its items and all of its places is gathered until every place is done, not only until there are enough items
+- A finished gathering leve's reward is collected from the levemete (its "Collect Reward." entry) before the next leve is taken. Before, the run went back to the start of the leve it had just finished
+- A leve the character has done before is run again properly. The game marks a leve complete for good the first time, and Odysseus took that mark to mean it was done this time
+- Demeter is sent to a gathering leve's places once the map shows them. Before, it was given only the leve's start point, and gave up when the nodes near it were used
+- Collecting a reward no longer stops with "no entry for collecting" when the levemete's menu is slow to fill
+- New: Fisher leves. The levemete's leve is taken first, Demeter catches the fish, and Odysseus hands them in. A leve whose fish cannot be caught now (weather, the hour, Mooch not learned) is passed over for the next best
+- New: "Buy better gear" in the Leves window (off by default), for the eight crafters, Miner, Botanist and Fisher. Before a leve is taken or crafted for, Odysseus buys that class better gear from gil vendors: tools as soon as a better one can be used, other pieces once they are 5 levels behind. Charon puts it on and saves the gearset. "Gil to keep" (20,000) is never spent
+- New: "Sell the replaced tools" (off by default), under "Buy better gear". The class's main-hand and off-hand tools left in the Armoury Chest are taken out and sold to a vendor. Only tools a gil vendor sells, and never one in a saved gearset, a high-quality one or one with materia
+- New: crafting leves that need monster drops (skins, webs, fleece). With Orion (0.1.12 or later) loaded, Odysseus takes the leve first, has Orion hunt what is missing on the character's highest combat class, then crafts and hands in. A leve whose monsters are too strong or cannot be reached is passed over for the next best
+- Crafting for a leve is done somewhere safe. Out in the field, after a hunt for example, the character teleports to the nearest attuned aetheryte first. Before, it crafted where the hunt ended, and a monster interrupted it
+- A crafting leve that needs a material nobody sells for gil, and that neither Demeter nor Orion can get (Duskborne Aethersand for one), is passed over for the next best. Before, it stopped the run. Needs both plugins loaded
+- New: "Buy materials with" company seals, scrips and bicolor gemstones in the Leves window, a tick for each and all off by default. A material a crafting leve needs and that can be had no other way is bought with the ones ticked, once the leve is taken: from the Grand Company's quartermaster (Pudding Flesh, Minium, Aqueous Whetstone), the scrip exchange (Bouillon Cube, Solstice Garlic, most aethersands) or a zone's gemstone trader. Gemstones only go on a monster drop Orion cannot hunt now
+- A leve that needs a currency that is not ticked, more of it than is held, or a rank or quest the character does not have yet is passed over for the next best. Chat and the Leves window say why
+- For an item made several at a time, the crafter is asked for as many crafts as the leve takes. Nine potions at three to a craft were asked for as nine crafts, and materials for all nine were fetched
+- Charon's automatic turn-ins are paused while Odysseus runs, and switched back on when the run ends (needs a Charon newer than 0.1.81). Your Charon settings are not changed
+- A leve's hand-over window is left for two seconds to another plugin that fills it (Charon) before Odysseus does. Both choosing the item at the same time could leave the rest of the items refused
+- Orion is not asked to hunt during a fight. The game refuses the change of class then, and the run stopped
+- With Demeter 0.1.25 or later, bait that is missing for a leve's fish is bought before fishing. A crafting or Fisher leve that needs a fish Demeter cannot catch, or cannot get the bait for, is passed over for the next best instead of stopping the run
+- A crafting leve with a part that only another crafter can make, one the character has not levelled far enough (Lanolin takes an Alchemist at 40), is passed over for the next best instead of being taken and stopping the run. One already in the journal is left there. Chat and the Leves window say which class does not meet the requirements, and the level it needs
+- Fixed a crash of the game client when a gathering leve starts: the names of the map's markers are no longer read, only their icons
+- A merchant whose shop opens only after a quest the character has not done is no longer counted as selling anything
+- A mount that cannot take off, under a roof for example, walks to open ground and flies from there
+- A leve whose start is on a slope no mount can land on is started from open ground beside it; it hovered there until the run stopped
+- The trip to where a leve starts goes to the ground. The game's data puts some starts high in the air (Bleeding Them Dry's is seventy yalms over the beach), and the character flew up, landed and flew up again before starting
+
+### Custom deliveries
+- "Spending" works now. Its list of what scrips buy was empty, it opened the wrong window, and the automatic setting was connected to nothing. Odysseus now travels to the exchange and buys what is ticked
+- With "Spend scrips automatically" on (off by default), a delivery run that reaches the scrip cap spends the scrips that are full and then goes on with the deliveries. Before, it stopped there
+- Crafters' scrips go on master recipe books and gatherers' scrips on regional folklore, each with its own tick. Only books this character does not know and does not have in the bags are bought, one of each, cheapest first. The folklore from before Dawntrail is bought in Old Sharlayan, the Crystarium, Foundation or Kugane
+- "Keep in reserve" is left untouched, and five bag slots are left free
+- The windows name the plugins you chose: Demeter instead of "GatherBuddy missing", and Ariadne and Minerva at the bottom of Settings instead of vnavmesh and BossMod
+
+### Travel
+- After teleporting into a city, the aethernet is taken when it is quicker than walking from the aetheryte. Before, it was only looked at when the character was already in the city
+- Going into a part of a city with no aetheryte (Ul'dah's Steps of Thal, Old Gridania, the Upper Decks, the Pillars) now uses the attuned shard nearest to where the character is going. Before, it was always the same one
+- With Ariadne, looking for the nearest walkable spot no longer answers with the middle of the map. A walk that found no path could set off toward it
+- When Ariadne's pathing service restarts, a walk waits for it (up to a minute) instead of deciding there is no way there
+- A city lift's attendant is no longer walked to as a way through a wall when the place to reach is on the same level
+
+<!-- LATEST-END -->
+
 ## v0.2.41 — 2026-12-20
 
 ### Leves
@@ -13,8 +59,6 @@
 - A leve left in the journal by a stop is finished first on the next start
 - Each levemete has an **Unlock** button that queues its quest chain, and **Unlock all A Realm Reborn** queues every one the character can take. Each of those quests has the character complete one battle leve: Odysseus runs the kill, escort, hunt and search leves on the character's highest combat class, with Daedalus fighting. The others (an item to use, a disguise to see through) hold the run until the leve is done and Skip is pressed
 - A leve run counts as busy for other plugins, takes a stop-after-run between phases, and stops with `/od stop`
-
-<!-- LATEST-END -->
 
 ## v0.2.40 — 2026-12-13
 
